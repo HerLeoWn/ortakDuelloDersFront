@@ -1,26 +1,18 @@
 /**
  * DOSYA: src/components/arena/CoStudyArena.jsx
- * AMAÇ: Çift davet bug'ını önleyen tek akışlı davet kabulü, arkadaşın seçtiği konuyu
- *       canlı görme, senkronize Yazı-Tura ve ikisi de yanlış yaptığında devreye giren
- *       otomatik Yapay Zeka Çözüm Açıklaması panelini yönetir.
+ * AMAÇ: Çift onaylı sonraki soru geçişi, soru bazlı "Notlarıma Kaydet" desteği,
+ *       canlı tuval ve oturum sonu detaylı Doğru/Yanlış Karne ekranını yönetir.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { socket, apiUpload, apiRequest } from '../../services/socket';
 import CoinTossModal from './CoinTossModal';
 import DrawingCanvas from './DrawingCanvas';
 import {
   Plus, UploadCloud, Sparkles, CheckCircle2,
-  XCircle, Lock, ArrowRight, Paintbrush, Send, ScanText, Rocket, Loader2, Bot, BookOpen
+  XCircle, Lock, ArrowRight, Paintbrush, Send, ScanText,
+  Rocket, Loader2, Bot, BookOpen, BookmarkPlus, Check, Trophy
 } from 'lucide-react';
-
-const AVAILABLE_TOPICS = [
-  'Türkçe - Paragraf ve Anlam Bilgisi',
-  'Matematik - Temel Kavramlar',
-  'Tarih - İslamiyet Öncesi ve Türk-İslam',
-  'Coğrafya - Türkiye Yer Şekilleri',
-  'Matematik - Problemler'
-];
 
 export default function CoStudyArena({
   currentUser,
@@ -30,31 +22,77 @@ export default function CoStudyArena({
   onClearInvite,
   onNavigateFriends
 }) {
+  // Akış: 'invite_topics' -> 'waiting_partner' -> 'coin_toss' -> 'upload' -> 'ready_modal' -> 'solving' -> 'round_summary'
   const [stage, setStage] = useState('invite_topics');
   const [roomId, setRoomId] = useState(null);
   const [roomData, setRoomData] = useState(null);
   const [selectedFriend, setSelectedFriend] = useState(null);
   const [showFriendPicker, setShowFriendPicker] = useState(false);
 
-  const [myTopic, setMyTopic] = useState(AVAILABLE_TOPICS[1]);
+  const dynamicTopics = useMemo(() => {
+    const list = new Set();
+    const extractFromRoadmap = (rm) => {
+      if (!Array.isArray(rm)) return;
+      rm.forEach((course) => {
+        if (course.subject) list.add(`${course.subject} - Genel Tekrar`);
+        (course.topics || []).forEach((t) => {
+          if (t.title) list.add(`${course.subject} - ${t.title}`);
+        });
+      });
+    };
+
+    extractFromRoadmap(currentUser.roadmap);
+    if (selectedFriend?.roadmap) extractFromRoadmap(selectedFriend.roadmap);
+
+    if (list.size === 0) {
+      list.add('Türkçe - Paragraf');
+      list.add('Matematik - Temel Kavramlar');
+    }
+    return Array.from(list);
+  }, [currentUser.roadmap, selectedFriend]);
+
+  const [myTopic, setMyTopic] = useState('');
   const [partnerTopic, setPartnerTopic] = useState('');
   const [topicQueue, setTopicQueue] = useState([]);
   const [activeRound, setActiveRound] = useState(0);
 
+  useEffect(() => {
+    if (dynamicTopics.length > 0 && !myTopic) {
+      setMyTopic(dynamicTopics[0]);
+    }
+  }, [dynamicTopics, myTopic]);
+
   const [isScanning, setIsScanning] = useState(false);
   const [myScannedCount, setMyScannedCount] = useState(0);
 
+  // Sınav & Çift Onaylı Geçiş State'leri
   const [mergedQuestions, setMergedQuestions] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [myAnswer, setMyAnswer] = useState(null);
   const [partnerAnswer, setPartnerAnswer] = useState(null);
+  const [myNextConfirmed, setMyNextConfirmed] = useState(false);
+  const [partnerNextConfirmed, setPartnerNextConfirmed] = useState(false);
+
+  // Skorlar
+  const [myScore, setMyScore] = useState(0);
+  const [partnerScore, setPartnerScore] = useState(0);
+  const [usedCanvasInRound, setUsedCanvasInRound] = useState(false);
+  const [summaryMeta, setSummaryMeta] = useState({ hasSecondRound: false, secondTopic: null });
+
   const [showCanvas, setShowCanvas] = useState(false);
   const [chatNotes, setChatNotes] = useState([]);
   const [noteInput, setNoteInput] = useState('');
 
-  // İkisi de yanlış yaptığında tetiklenen AI Çözüm Açıklaması
+  // Notlarıma Kaydet Paneli
+  const [showSaveNoteBox, setShowSaveNoteBox] = useState(false);
+  const [customNoteDraft, setCustomNoteDraft] = useState('');
+  const [noteSavedSuccess, setNoteSavedSuccess] = useState(false);
+
+  // AI Çözüm Açıklaması
   const [aiExplanation, setAiExplanation] = useState('');
   const [loadingAiExplain, setLoadingAiExplain] = useState(false);
+
+  const partnerDisplayName = selectedFriend?.name || incomingInvite?.fromUser?.name || 'Çalışma Arkadaşın';
 
   useEffect(() => {
     if (incomingInvite) {
@@ -82,7 +120,14 @@ export default function CoStudyArena({
       setCurrentIdx(0);
       setMyAnswer(null);
       setPartnerAnswer(null);
+      setMyNextConfirmed(false);
+      setPartnerNextConfirmed(false);
+      setMyScore(0);
+      setPartnerScore(0);
+      setUsedCanvasInRound(false);
       setAiExplanation('');
+      setShowSaveNoteBox(false);
+      setNoteSavedSuccess(false);
       setStage('ready_modal');
     };
 
@@ -91,13 +136,27 @@ export default function CoStudyArena({
       if (otherId) setPartnerAnswer(players[otherId].answer);
     };
 
+    const onNextConfirmUpdated = (players) => {
+      const otherId = Object.keys(players).find((id) => id !== String(currentUser.id));
+      if (otherId) setPartnerNextConfirmed(!!players[otherId].readyForNext);
+    };
+
     const onMoveToQuestion = ({ currentIdx: nextIdx }) => {
       setCurrentIdx(nextIdx);
       setMyAnswer(null);
       setPartnerAnswer(null);
+      setMyNextConfirmed(false);
+      setPartnerNextConfirmed(false);
       setShowCanvas(false);
       setChatNotes([]);
       setAiExplanation('');
+      setShowSaveNoteBox(false);
+      setNoteSavedSuccess(false);
+    };
+
+    const onRoundSummaryReady = (meta) => {
+      setSummaryMeta(meta);
+      setStage('round_summary');
     };
 
     const onStartSecondRound = ({ room }) => {
@@ -106,6 +165,8 @@ export default function CoStudyArena({
       setMyScannedCount(0);
       setMyAnswer(null);
       setPartnerAnswer(null);
+      setMyNextConfirmed(false);
+      setPartnerNextConfirmed(false);
       setShowCanvas(false);
       setAiExplanation('');
       setStage('upload');
@@ -126,7 +187,9 @@ export default function CoStudyArena({
     socket.on('room_updated', onRoomUpdated);
     socket.on('session_ready', onSessionReady);
     socket.on('answers_updated', onAnswersUpdated);
+    socket.on('next_confirm_updated', onNextConfirmUpdated);
     socket.on('move_to_question', onMoveToQuestion);
+    socket.on('round_summary_ready', onRoundSummaryReady);
     socket.on('start_second_round', onStartSecondRound);
     socket.on('session_finished', onSessionFinished);
     socket.on('receive_explanation_note', onReceiveNote);
@@ -135,14 +198,16 @@ export default function CoStudyArena({
       socket.off('room_updated', onRoomUpdated);
       socket.off('session_ready', onSessionReady);
       socket.off('answers_updated', onAnswersUpdated);
+      socket.off('next_confirm_updated', onNextConfirmUpdated);
       socket.off('move_to_question', onMoveToQuestion);
+      socket.off('round_summary_ready', onRoundSummaryReady);
       socket.off('start_second_round', onStartSecondRound);
       socket.off('session_finished', onSessionFinished);
       socket.off('receive_explanation_note', onReceiveNote);
     };
   }, [currentUser.id, stage]);
 
-  // İki kişi de yanlış yaptıysa otomatik AI çözüm açıklamasını getir
+  // İkisi de yanlış yaptıysa otomatik AI çözüm açıklaması getir
   useEffect(() => {
     const q = mergedQuestions[currentIdx];
     if (!q || myAnswer === null || partnerAnswer === null) return;
@@ -225,6 +290,10 @@ export default function CoStudyArena({
   const handleSelectOption = (idx) => {
     if (myAnswer !== null) return;
     setMyAnswer(idx);
+    const q = mergedQuestions[currentIdx];
+    if (q && idx === q.correctIndex) {
+      setMyScore((s) => s + 1);
+    }
     socket.emit('submit_answer', {
       roomId,
       userId: currentUser.id,
@@ -232,16 +301,80 @@ export default function CoStudyArena({
     });
   };
 
-  const handleNextStep = () => {
-    if (myAnswer === null || partnerAnswer === null) return;
-    socket.emit('next_question', { roomId });
+  useEffect(() => {
+    const q = mergedQuestions[currentIdx];
+    if (q && partnerAnswer !== null && partnerAnswer === q.correctIndex) {
+      setPartnerScore((s) => s + 1);
+    }
+  }, [partnerAnswer]);
+
+  // Çift Onaylı Sonraki Soru Tıklaması
+  const handleConfirmNext = () => {
+    if (myAnswer === null || partnerAnswer === null || myNextConfirmed) return;
+    setMyNextConfirmed(true);
+    socket.emit('confirm_next_question', {
+      roomId,
+      userId: currentUser.id
+    });
+  };
+
+  // Karne Ekranından Sonra Oturumu Bitir veya 2. Tura Geç
+  const handleFinishOrNextRound = async () => {
+    if (selectedFriend?.id) {
+      try {
+        await apiRequest('/api/stats/record-duel', {
+          method: 'POST',
+          body: JSON.stringify({
+            player1Id: currentUser.id,
+            player2Id: selectedFriend.id,
+            topicName: topicQueue[activeRound] || myTopic,
+            player1Score: myScore,
+            player2Score: partnerScore,
+            totalQuestions: mergedQuestions.length,
+            p1CanvasUsed: usedCanvasInRound,
+            p2CanvasUsed: false
+          })
+        });
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    socket.emit('proceed_after_summary', { roomId });
+  };
+
+  // Soruyu "Notlarım" Klasörüne Kaydet
+  const handleSaveToNotes = async (e) => {
+    e.preventDefault();
+    const q = mergedQuestions[currentIdx];
+    if (!q || !customNoteDraft.trim()) return;
+
+    const activeTopicFull = topicQueue[activeRound] || myTopic;
+    const subjectGroup = activeTopicFull.split('-')[0].trim() || 'Genel Dersler';
+
+    try {
+      await apiRequest('/api/notes', {
+        method: 'POST',
+        body: JSON.stringify({
+          userId: currentUser.id,
+          subjectGroup,
+          topicTitle: activeTopicFull,
+          questionText: q.text,
+          correctAnswer: q.options[q.correctIndex],
+          userNote: customNoteDraft.trim(),
+          explainedBy: partnerDisplayName
+        })
+      });
+      setNoteSavedSuccess(true);
+      setShowSaveNoteBox(false);
+    } catch (err) {
+      console.error('Not kaydedilemedi:', err);
+    }
   };
 
   // =========================================================================
-  // 1. AŞAMA: DAVET ALMA VEYA YENİ DAVET GÖNDERME (Bug önlendi!)
+  // 1. AŞAMA: DAVET ALMA VEYA YENİ DAVET GÖNDERME
   // =========================================================================
   if (stage === 'invite_topics') {
-    // Eğer karşı taraftan gelen bir davet varsa SADECE kabul etme kartını göster
     if (incomingInvite) {
       return (
         <div className="max-w-xl mx-auto bg-[#161920] border border-indigo-500 rounded-3xl p-6 md:p-8 space-y-6 shadow-2xl">
@@ -264,14 +397,14 @@ export default function CoStudyArena({
 
           <div className="space-y-2">
             <label className="block text-xs font-medium text-slate-300">
-              Senin Çalışmak İstediğin Konuyu Seç:
+              Senin Müfredatından Çalışmak İstediğin Konuyu Seç:
             </label>
             <select
               value={myTopic}
               onChange={(e) => setMyTopic(e.target.value)}
               className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-sm text-white outline-none"
             >
-              {AVAILABLE_TOPICS.map((t) => <option key={t}>{t}</option>)}
+              {dynamicTopics.map((t) => <option key={t}>{t}</option>)}
             </select>
           </div>
 
@@ -295,18 +428,17 @@ export default function CoStudyArena({
       );
     }
 
-    // Davet yoksa normal oda kurma ekranı
     return (
       <div className="max-w-3xl mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-6">
         <div>
           <span className="text-xs font-semibold text-indigo-400 uppercase tracking-wider">
-            Canlı Eşleşme ve Konu Seçimi
+            Canlı Eşleşme ve Müfredat Seçimi
           </span>
           <h2 className="text-xl md:text-2xl font-bold text-white mt-1">
             Ortak Çalışma Arkadaşını Davet Et
           </h2>
           <p className="text-xs text-slate-400 mt-1">
-            Sağdaki <strong>+</strong> butonundan arkadaşını seç ve kendi çalışmak istediğin konuyu belirle.
+            Sağdaki <strong>+</strong> butonundan arkadaşını seç ve kendi Roadmap konularından çalışmak istediğini belirle.
           </p>
         </div>
 
@@ -329,7 +461,7 @@ export default function CoStudyArena({
                 onChange={(e) => setMyTopic(e.target.value)}
                 className="w-full bg-[#161920] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none"
               >
-                {AVAILABLE_TOPICS.map((t) => <option key={t}>{t}</option>)}
+                {dynamicTopics.map((t) => <option key={t}>{t}</option>)}
               </select>
             </div>
           </div>
@@ -383,7 +515,7 @@ export default function CoStudyArena({
                     </div>
                     <div>
                       <div className="text-sm font-bold text-white">{selectedFriend.name}</div>
-                      <div className="text-[11px] text-slate-400">Davet Edilecek</div>
+                      <div className="text-[11px] text-slate-400">{selectedFriend.exam}</div>
                     </div>
                   </div>
                   <button
@@ -395,7 +527,7 @@ export default function CoStudyArena({
                   </button>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  Davet gönderdiğinde {selectedFriend.name} kendi ekranından çalışmak istediği konuyu seçecek ve ikiniz de birbirinizin konusunu göreceksiniz.
+                  Davet gönderdiğinde {selectedFriend.name} kendi müfredatından konusunu seçecek ve ikiniz de birbirinizin konusunu göreceksiniz.
                 </p>
               </div>
             )}
@@ -508,7 +640,7 @@ export default function CoStudyArena({
 
           <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-4">
             <div className="flex justify-between text-xs">
-              <span className="font-bold text-white">{selectedFriend?.name}</span>
+              <span className="font-bold text-white">{partnerDisplayName}</span>
               <span className="text-rose-400">Canlı Durum</span>
             </div>
 
@@ -520,7 +652,7 @@ export default function CoStudyArena({
                 </div>
               ) : (
                 <div className="text-xs text-slate-400 py-3">
-                  {selectedFriend?.name} kendi cihazından test sayfalarını yüklüyor...
+                  {partnerDisplayName} kendi cihazından test sayfalarını yüklüyor...
                 </div>
               )}
             </div>
@@ -541,7 +673,7 @@ export default function CoStudyArena({
         </div>
         <h2 className="text-2xl font-bold text-white">Haydi Derse! Sorular Harmanlandı</h2>
         <p className="text-sm text-slate-300">
-          Toplam <strong>{mergedQuestions.length} soru</strong> rastgele karıştırıldı. İkiniz de soruyu cevaplamadan bir sonrakine geçilemez.
+          Toplam <strong>{mergedQuestions.length} soru</strong> rastgele karıştırıldı. İkiniz de soruyu cevaplamadan ve onaylamadan bir sonrakine geçilemez.
         </p>
         <button
           type="button"
@@ -555,7 +687,74 @@ export default function CoStudyArena({
   }
 
   // =========================================================================
-  // 5. AŞAMA: CANLI SENKRONİZE DÜELLO + YEŞİL/KIRMIZI TON + AI ÖĞRETMEN
+  // 5. AŞAMA: OTURUM SONU DETAYLI DOĞRU / YANLIŞ KARNE ÖZETİ
+  // =========================================================================
+  if (stage === 'round_summary') {
+    const totalQ = mergedQuestions.length;
+    const myWrong = totalQ - myScore;
+    const partnerWrong = totalQ - partnerScore;
+
+    return (
+      <div className="max-w-2xl mx-auto my-6 bg-[#161920] border border-indigo-500/40 rounded-3xl p-6 md:p-8 space-y-6 shadow-2xl">
+        <div className="text-center space-y-2">
+          <div className="w-14 h-14 rounded-2xl bg-amber-500/15 text-amber-400 flex items-center justify-center mx-auto">
+            <Trophy className="w-7 h-7" />
+          </div>
+          <span className="text-xs font-semibold text-indigo-400 uppercase tracking-wider">
+            {activeRound + 1}. Tur Tamamlandı
+          </span>
+          <h2 className="text-2xl font-bold text-white">Ortak Çalışma Sonuç Karnesi</h2>
+          <p className="text-xs text-slate-400">
+            Konu: <strong className="text-slate-200">{topicQueue[activeRound] || myTopic}</strong> ({totalQ} Soru)
+          </p>
+        </div>
+
+        {/* İki Kişinin Detaylı Doğru / Yanlış Karşılaştırması */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="bg-slate-900/90 border border-indigo-500/30 rounded-2xl p-5 space-y-3">
+            <div className="font-bold text-white text-base">{currentUser.name} (Sen)</div>
+            <div className="grid grid-cols-2 gap-2 text-center">
+              <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-3">
+                <div className="text-xl font-bold text-emerald-400">{myScore}</div>
+                <div className="text-[11px] text-slate-400">Doğru</div>
+              </div>
+              <div className="bg-rose-500/10 border border-rose-500/20 rounded-xl p-3">
+                <div className="text-xl font-bold text-rose-400">{myWrong}</div>
+                <div className="text-[11px] text-slate-400">Yanlış</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-slate-900/90 border border-rose-500/30 rounded-2xl p-5 space-y-3">
+            <div className="font-bold text-white text-base">{partnerDisplayName}</div>
+            <div className="grid grid-cols-2 gap-2 text-center">
+              <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-3">
+                <div className="text-xl font-bold text-emerald-400">{partnerScore}</div>
+                <div className="text-[11px] text-slate-400">Doğru</div>
+              </div>
+              <div className="bg-rose-500/10 border border-rose-500/20 rounded-xl p-3">
+                <div className="text-xl font-bold text-rose-400">{partnerWrong}</div>
+                <div className="text-[11px] text-slate-400">Yanlış</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleFinishOrNextRound}
+          className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3.5 rounded-2xl transition shadow-lg"
+        >
+          {summaryMeta.hasSecondRound
+            ? `2. Tura Geç (${summaryMeta.secondTopic})`
+            : 'Ortak Çalışmayı Bitir ve Ana Ekrana Dön'}
+        </button>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 6. AŞAMA: CANLI SENKRONİZE DÜELLO + ÇİFT ONAYLI GEÇİŞ + NOTLARIMA KAYDET
   // =========================================================================
   const currentQuestion = mergedQuestions[currentIdx];
   if (!currentQuestion) return null;
@@ -584,10 +783,10 @@ export default function CoStudyArena({
 
         <div className="flex items-center gap-2 text-xs">
           <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300">
-            {currentUser.name}: {myAnswer !== null ? 'İşaretledi' : 'Düşünüyor'}
+            {currentUser.name}: {myAnswer !== null ? `İşaretledi (${myScore} D)` : `Düşünüyor (${myScore} D)`}
           </span>
           <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300">
-            {selectedFriend?.name}: {partnerAnswer !== null ? 'İşaretledi' : 'Düşünüyor'}
+            {partnerDisplayName}: {partnerAnswer !== null ? `İşaretledi (${partnerScore} D)` : `Düşünüyor (${partnerScore} D)`}
           </span>
         </div>
       </div>
@@ -632,47 +831,117 @@ export default function CoStudyArena({
 
         {bothAnswered && (
           <div className="mt-6 pt-5 border-t border-slate-700/60 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
                 <div className={`text-sm font-bold ${isMyCorrect ? 'text-emerald-400' : 'text-rose-400'}`}>
                   {isMyCorrect ? `Harika ${currentUser.name}, doğru cevap!` : `${currentUser.name}, bu soruda takıldın.`}
                 </div>
                 <div className="text-xs text-slate-300 mt-0.5">
-                  {selectedFriend?.name}:{' '}
+                  {partnerDisplayName}:{' '}
                   <strong className={isPartnerCorrect ? 'text-emerald-400' : 'text-rose-400'}>
                     {isPartnerCorrect ? 'Doğru Yaptı' : 'Yanlış Yaptı'}
                   </strong>
+                  {partnerNextConfirmed && (
+                    <span className="ml-2 text-indigo-400 font-semibold">
+                      • {partnerDisplayName} geçmeye hazır!
+                    </span>
+                  )}
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Notlarıma Kaydet Butonu */}
                 <button
                   type="button"
-                  onClick={() => setShowCanvas(!showCanvas)}
-                  className="flex items-center gap-2 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 px-4 py-2.5 rounded-xl transition"
+                  onClick={() => {
+                    if (!customNoteDraft) {
+                      const lastPartnerMsg = chatNotes[chatNotes.length - 1]?.text;
+                      setCustomNoteDraft(lastPartnerMsg || aiExplanation || currentQuestion.explanation || '');
+                    }
+                    setShowSaveNoteBox(!showSaveNoteBox);
+                  }}
+                  className={`flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2.5 rounded-xl border transition ${
+                    noteSavedSuccess
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
+                  }`}
+                >
+                  {noteSavedSuccess ? <Check className="w-4 h-4" /> : <BookmarkPlus className="w-4 h-4 text-indigo-400" />}
+                  <span>{noteSavedSuccess ? 'Notlara Eklendi' : 'Notlarıma Kaydet'}</span>
+                </button>
+
+                {/* Canlı Tuval Butonu */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCanvas(!showCanvas);
+                    setUsedCanvasInRound(true);
+                  }}
+                  className="flex items-center gap-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 px-3.5 py-2.5 rounded-xl transition"
                 >
                   <Paintbrush className="w-4 h-4" />
                   <span>{showCanvas ? 'Tuvali Kapat' : 'Canlı Tuval Aç'}</span>
                 </button>
 
+                {/* Çift Onaylı Sonraki Soru Butonu */}
                 <button
                   type="button"
-                  onClick={handleNextStep}
-                  className="flex items-center gap-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl transition"
+                  disabled={myNextConfirmed}
+                  onClick={handleConfirmNext}
+                  className={`flex items-center gap-1.5 text-xs font-semibold px-4 py-2.5 rounded-xl transition ${
+                    myNextConfirmed
+                      ? 'bg-slate-800 text-amber-300 border border-amber-500/30 cursor-wait'
+                      : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                  }`}
                 >
                   <span>
-                    {currentIdx < mergedQuestions.length - 1
-                      ? 'Sonraki Soru'
-                      : activeRound === 0
-                      ? '2. Tura Geç'
-                      : 'Oturumu Bitir'}
+                    {myNextConfirmed
+                      ? `${partnerDisplayName} Onayı Bekleniyor...`
+                      : currentIdx < mergedQuestions.length - 1
+                      ? 'Hazırım • Sonraki Soru'
+                      : 'Hazırım • Sonuçları Gör'}
                   </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            {/* İKİSİ DE YANLIŞ YAPTIYSA OTOMATİK AÇILAN AI ÖĞRETMEN AÇIKLAMASI */}
+            {/* Notlarıma Kaydet Formu */}
+            {showSaveNoteBox && (
+              <form
+                onSubmit={handleSaveToNotes}
+                className="bg-slate-900 border border-indigo-500/40 rounded-2xl p-4 space-y-3"
+              >
+                <div className="text-xs font-semibold text-indigo-300">
+                  Bu Soruyu “Notlarım” Klasörüne Ekle ({(topicQueue[activeRound] || myTopic).split('-')[0].trim()})
+                </div>
+                <textarea
+                  rows={2}
+                  required
+                  value={customNoteDraft}
+                  onChange={(e) => setCustomNoteDraft(e.target.value)}
+                  placeholder="Öğrendiğin çözüm yöntemini veya püf noktasını yaz..."
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white outline-none focus:border-indigo-500"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowSaveNoteBox(false)}
+                    className="text-xs text-slate-400 hover:text-white px-3 py-1.5"
+                  >
+                    Vazgeç
+                  </button>
+                  <button
+                    type="submit"
+                    className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-4 py-1.5 rounded-xl"
+                  >
+                    Deftere Kaydet
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* İkisi de Yanlış Yaptıysa AI Çözüm Analizi */}
             {bothWrong && (
               <div className="bg-indigo-950/60 border border-indigo-500/40 rounded-2xl p-4 space-y-2">
                 <div className="flex items-center gap-2 text-xs font-bold text-indigo-300">
@@ -716,7 +985,7 @@ export default function CoStudyArena({
                   type="text"
                   value={noteInput}
                   onChange={(e) => setNoteInput(e.target.value)}
-                  placeholder="Çözüm mantığını eşine canlı yaz..."
+                  placeholder={`${partnerDisplayName} için çözüm mantığını yaz...`}
                   className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white outline-none focus:border-indigo-500"
                 />
                 <button

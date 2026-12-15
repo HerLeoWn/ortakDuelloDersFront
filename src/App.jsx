@@ -1,7 +1,7 @@
 /**
  * DOSYA: src/App.jsx
- * AMAÇ: Kullanıcı oturumunu, Railway PostgreSQL profil/roadmap güncellemelerini,
- *       arkadaş listesini ve gerçek zamanlı Socket.io davet bildirimlerini yönetir.
+ * AMAÇ: Açılır-kapanır (collapsible) yan menü, Notlarım sekmesi, Canlı Düello,
+ *       Dinamik Roadmap ve Profil yönetimini tek merkezden koordine eder.
  */
 
 import React, { useState, useEffect } from 'react';
@@ -11,21 +11,23 @@ import ExamOnboarding from './components/ExamOnboarding';
 import RoadmapView from './components/RoadmapView';
 import UserProfile from './components/UserProfile';
 import FriendManager from './components/FriendManager';
+import NotesView from './components/NotesView';
 import CoStudyArena from './components/arena/CoStudyArena';
 import { FUNNY_TITLES } from './data/roadmaps';
 import {
-  BookOpen, Swords, UserCircle, Users, Flame, LogOut, BellRing
+  BookOpen, Swords, UserCircle, Users, Flame, LogOut,
+  BellRing, BookmarkCheck, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 
 export default function App() {
-  const [flowStep, setFlowStep] = useState('auth'); // 'auth' | 'onboarding' | 'app'
+  const [flowStep, setFlowStep] = useState('auth');
   const [activeTab, setActiveTab] = useState('roadmap');
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true); // Açılır/Kapanır yan panel state'i
   const [currentUser, setCurrentUser] = useState(null);
   const [friends, setFriends] = useState([]);
   const [onlineUserIds, setOnlineUserIds] = useState([]);
   const [incomingInvite, setIncomingInvite] = useState(null);
 
-  // Sayfa açıldığında kayıtlı oturumu geri yükle
   useEffect(() => {
     const savedUser = localStorage.getItem('bc_user');
     if (savedUser) {
@@ -35,7 +37,6 @@ export default function App() {
     }
   }, []);
 
-  // Kullanıcı giriş yaptığında Socket.io bağlantısını aç ve arkadaşları çek
   useEffect(() => {
     if (!currentUser?.id) return;
 
@@ -56,7 +57,6 @@ export default function App() {
     };
   }, [currentUser?.id]);
 
-  // Veritabanına profil/roadmap kaydetme yardımcısı
   const syncProfileToDB = async (updatedFields) => {
     const merged = { ...currentUser, ...updatedFields };
     setCurrentUser(merged);
@@ -123,71 +123,122 @@ export default function App() {
     await syncProfileToDB({ roadmap: updatedRoadmap });
   };
 
+  const handleAddTopic = async (courseId, newTitle) => {
+    const updatedRoadmap = (currentUser.roadmap || []).map((course) => {
+      if (course.id !== courseId) return course;
+      return {
+        ...course,
+        topics: [
+          ...course.topics,
+          { id: `custom-${Date.now()}`, title: newTitle, status: 'todo' }
+        ]
+      };
+    });
+    await syncProfileToDB({ roadmap: updatedRoadmap });
+  };
+
+  const handleDeleteTopic = async (courseId, topicId) => {
+    const updatedRoadmap = (currentUser.roadmap || []).map((course) => {
+      if (course.id !== courseId) return course;
+      return {
+        ...course,
+        topics: course.topics.filter((t) => t.id !== topicId)
+      };
+    });
+    await syncProfileToDB({ roadmap: updatedRoadmap });
+  };
+
   const activeTitle = currentUser.funny_title || FUNNY_TITLES[0];
+
+  const navItems = [
+    { id: 'arena', label: 'Ortak Ders & Düello', shortLabel: 'Düello', Icon: Swords, badge: !!incomingInvite },
+    { id: 'roadmap', label: 'Kişisel Roadmap', shortLabel: 'Roadmap', Icon: BookOpen },
+    { id: 'notes', label: 'Notlarım', shortLabel: 'Notlarım', Icon: BookmarkCheck },
+    { id: 'friends', label: 'Arkadaşlarım', shortLabel: 'Arkadaşlar', Icon: Users },
+    { id: 'profile', label: 'Profilim & Modum', shortLabel: 'Profil', Icon: UserCircle },
+  ];
 
   return (
     <div className="min-h-screen bg-[#0f1115] text-slate-200 flex flex-col md:flex-row">
-      {/* Masaüstü Sol Menü */}
-      <aside className="hidden md:flex md:w-64 md:flex-col bg-[#161920] border-r border-slate-800/80 p-5 justify-between">
-        <div>
-          <div className="flex items-center gap-3 mb-8 px-2">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-rose-500 flex items-center justify-center font-bold text-white shadow-lg">
-              &
-            </div>
-            <div>
-              <h1 className="font-bold text-base text-white">Biz Çalışıyoruz</h1>
-              <p className="text-[11px] text-slate-400">
-                {currentUser.exam} {currentUser.track && `• ${currentUser.track}`}
-              </p>
-            </div>
+      {/* AÇILIR-KAPANIR MASAÜSTÜ YAN MENÜ */}
+      <aside
+        className={`hidden md:flex md:flex-col bg-[#161920] border-r border-slate-800/80 transition-all duration-300 justify-between ${
+          isSidebarOpen ? 'md:w-64 p-5' : 'md:w-20 p-3 items-center'
+        }`}
+      >
+        <div className="w-full">
+          <div className={`flex items-center mb-8 ${isSidebarOpen ? 'justify-between px-2' : 'justify-center'}`}>
+            {isSidebarOpen && (
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-rose-500 flex items-center justify-center font-bold text-white shadow-lg shrink-0">
+                  &
+                </div>
+                <div>
+                  <h1 className="font-bold text-base text-white">Biz Çalışıyoruz</h1>
+                  <p className="text-[11px] text-slate-400">
+                    {currentUser.exam} {currentUser.track && `• ${currentUser.track}`}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+              className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition"
+              title={isSidebarOpen ? 'Menüyü Daralt' : 'Menüyü Genişlet'}
+            >
+              {isSidebarOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
+            </button>
           </div>
 
-          <nav className="space-y-1.5">
-            {[
-              { id: 'arena', label: 'Ortak Ders & Düello', Icon: Swords, badge: !!incomingInvite },
-              { id: 'roadmap', label: 'Kişisel Roadmap', Icon: BookOpen },
-              { id: 'friends', label: 'Arkadaşlarım', Icon: Users },
-              { id: 'profile', label: 'Profilim & Modum', Icon: UserCircle },
-            ].map(({ id, label, Icon, badge }) => (
+          <nav className="space-y-1.5 w-full">
+            {navItems.map(({ id, label, Icon, badge }) => (
               <button
                 key={id}
                 onClick={() => setActiveTab(id)}
-                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
+                title={!isSidebarOpen ? label : undefined}
+                className={`w-full flex items-center rounded-xl text-sm font-medium transition ${
+                  isSidebarOpen ? 'justify-between px-3.5 py-2.5' : 'justify-center p-3'
+                } ${
                   activeTab === id
                     ? 'bg-indigo-600/15 text-indigo-400 border border-indigo-500/20'
                     : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'
                 }`}
               >
                 <span className="flex items-center gap-3">
-                  <Icon className="w-4 h-4" />
-                  <span>{label}</span>
+                  <Icon className="w-4 h-4 shrink-0" />
+                  {isSidebarOpen && <span>{label}</span>}
                 </span>
-                {badge && <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />}
+                {badge && <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping shrink-0" />}
               </button>
             ))}
           </nav>
         </div>
 
-        <div className="space-y-3">
-          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5">
-            <div className="flex items-center gap-2 text-amber-400 font-semibold text-xs mb-1">
-              <Flame className="w-4 h-4" />
-              <span>Kod: {currentUser.invite_code}</span>
+        <div className="space-y-3 w-full">
+          {isSidebarOpen && (
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5">
+              <div className="flex items-center gap-2 text-amber-400 font-semibold text-xs mb-1">
+                <Flame className="w-4 h-4" />
+                <span>Kod: {currentUser.invite_code}</span>
+              </div>
+              <p className="text-[11px] text-slate-400">{activeTitle.label}</p>
             </div>
-            <p className="text-[11px] text-slate-400">{activeTitle.label}</p>
-          </div>
+          )}
 
           <button
             onClick={handleLogout}
+            title={!isSidebarOpen ? 'Çıkış Yap' : undefined}
             className="w-full flex items-center justify-center gap-2 text-xs text-slate-500 hover:text-slate-300 py-2"
           >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Çıkış Yap</span>
+            <LogOut className="w-4 h-4 shrink-0" />
+            {isSidebarOpen && <span>Çıkış Yap</span>}
           </button>
         </div>
       </aside>
 
-      {/* Ana İçerik */}
+      {/* ANA İÇERİK */}
       <main className="flex-1 flex flex-col pb-20 md:pb-8">
         <header className="h-16 border-b border-slate-800/80 px-4 md:px-8 flex items-center justify-between bg-[#13161c]/80 backdrop-blur-md sticky top-0 z-30">
           <div className="flex items-center gap-2.5">
@@ -242,9 +293,13 @@ export default function App() {
               track={currentUser.track}
               roadmap={currentUser.roadmap || []}
               onToggleTopic={handleToggleTopic}
+              onAddTopic={handleAddTopic}
+              onDeleteTopic={handleDeleteTopic}
               onChangeExam={() => setFlowStep('onboarding')}
             />
           )}
+
+          {activeTab === 'notes' && <NotesView userId={currentUser.id} />}
 
           {activeTab === 'friends' && (
             <FriendManager
@@ -257,6 +312,7 @@ export default function App() {
 
           {activeTab === 'profile' && (
             <UserProfile
+              userId={currentUser.id}
               profile={{
                 name: currentUser.name,
                 exam: currentUser.exam,
@@ -277,14 +333,9 @@ export default function App() {
         </div>
       </main>
 
-      {/* Mobil Alt Bar */}
+      {/* MOBİL ALT BAR */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 bg-[#161920]/95 backdrop-blur-md border-t border-slate-800 flex justify-around py-2.5 z-40">
-        {[
-          { id: 'arena', label: 'Düello', Icon: Swords },
-          { id: 'roadmap', label: 'Roadmap', Icon: BookOpen },
-          { id: 'friends', label: 'Arkadaşlar', Icon: Users },
-          { id: 'profile', label: 'Profil', Icon: UserCircle },
-        ].map(({ id, label, Icon }) => (
+        {navItems.map(({ id, shortLabel, Icon }) => (
           <button
             key={id}
             onClick={() => setActiveTab(id)}
@@ -293,7 +344,7 @@ export default function App() {
             }`}
           >
             <Icon className="w-5 h-5" />
-            <span>{label}</span>
+            <span>{shortLabel}</span>
           </button>
         ))}
       </nav>

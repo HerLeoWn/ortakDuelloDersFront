@@ -124,7 +124,7 @@ export default function AuthScreen({ onAuthSuccess }) {
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="ornek@mail.com"
+                      placeholder="ornek@gmail.com"
                       className="w-full bg-slate-900 border border-slate-800 focus:border-indigo-500 rounded-xl py-2.5 pl-10 pr-4 text-sm text-white outline-none"
                     />
                   </div>
@@ -173,7 +173,7 @@ export default function AuthScreen({ onAuthSuccess }) {
                       required
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      placeholder="Örn: Mesut"
+                      placeholder="Adın Soyadın"
                       className="w-full bg-slate-900 border border-slate-800 focus:border-indigo-500 rounded-xl py-2.5 pl-10 pr-4 text-sm text-white outline-none transition"
                     />
                   </div>
@@ -189,7 +189,7 @@ export default function AuthScreen({ onAuthSuccess }) {
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="ornek@mail.com"
+                    placeholder="ornek@gmail.com"
                     className="w-full bg-slate-900 border border-slate-800 focus:border-indigo-500 rounded-xl py-2.5 pl-10 pr-4 text-sm text-white outline-none transition"
                   />
                 </div>

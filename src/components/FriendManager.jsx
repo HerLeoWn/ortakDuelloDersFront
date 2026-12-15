@@ -83,7 +83,7 @@ export default function FriendManager({ currentUser, friends, onlineUserIds, onF
             type="text"
             value={inviteCodeInput}
             onChange={(e) => setInviteCodeInput(e.target.value.toUpperCase())}
-            placeholder="Arkadaşının davet kodunu gir (Örn: MESU-4821)..."
+            placeholder="Arkadaşının davet kodunu gir"
             className="flex-1 bg-slate-900 border border-slate-800 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-sm text-white font-mono outline-none"
           />
           <button
