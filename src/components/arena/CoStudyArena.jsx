@@ -1,17 +1,17 @@
 /**
  * DOSYA: src/components/arena/CoStudyArena.jsx
- * AMAÇ: İki kullanıcının gerçek zamanlı oda kurmasını, birbirini davet etmesini,
- *       toplu soru bankası sayfalarını AI OCR ile taratmasını ve senkronize
- *       şekilde Yeşil/Kırmızı geri bildirim + canlı tuval ile soru çözmesini sağlar.
+ * AMAÇ: Çift davet bug'ını önleyen tek akışlı davet kabulü, arkadaşın seçtiği konuyu
+ *       canlı görme, senkronize Yazı-Tura ve ikisi de yanlış yaptığında devreye giren
+ *       otomatik Yapay Zeka Çözüm Açıklaması panelini yönetir.
  */
 
 import React, { useState, useEffect } from 'react';
-import { socket, apiUpload } from '../../services/socket';
+import { socket, apiUpload, apiRequest } from '../../services/socket';
 import CoinTossModal from './CoinTossModal';
 import DrawingCanvas from './DrawingCanvas';
 import {
-  Plus, UserCheck, UploadCloud, Sparkles, CheckCircle2,
-  XCircle, Lock, ArrowRight, Paintbrush, Send, ScanText, Rocket, Loader2
+  Plus, UploadCloud, Sparkles, CheckCircle2,
+  XCircle, Lock, ArrowRight, Paintbrush, Send, ScanText, Rocket, Loader2, Bot, BookOpen
 } from 'lucide-react';
 
 const AVAILABLE_TOPICS = [
@@ -30,7 +30,6 @@ export default function CoStudyArena({
   onClearInvite,
   onNavigateFriends
 }) {
-  // Akış: 'invite_topics' -> 'waiting_partner' -> 'coin_toss' -> 'upload' -> 'ready_modal' -> 'solving'
   const [stage, setStage] = useState('invite_topics');
   const [roomId, setRoomId] = useState(null);
   const [roomData, setRoomData] = useState(null);
@@ -38,15 +37,13 @@ export default function CoStudyArena({
   const [showFriendPicker, setShowFriendPicker] = useState(false);
 
   const [myTopic, setMyTopic] = useState(AVAILABLE_TOPICS[1]);
-  const [partnerTopic, setPartnerTopic] = useState(AVAILABLE_TOPICS[0]);
+  const [partnerTopic, setPartnerTopic] = useState('');
   const [topicQueue, setTopicQueue] = useState([]);
   const [activeRound, setActiveRound] = useState(0);
 
-  // OCR ve Yükleme
   const [isScanning, setIsScanning] = useState(false);
   const [myScannedCount, setMyScannedCount] = useState(0);
 
-  // Sınav State
   const [mergedQuestions, setMergedQuestions] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [myAnswer, setMyAnswer] = useState(null);
@@ -55,7 +52,10 @@ export default function CoStudyArena({
   const [chatNotes, setChatNotes] = useState([]);
   const [noteInput, setNoteInput] = useState('');
 
-  // Gelen daveti kabul etme
+  // İkisi de yanlış yaptığında tetiklenen AI Çözüm Açıklaması
+  const [aiExplanation, setAiExplanation] = useState('');
+  const [loadingAiExplain, setLoadingAiExplain] = useState(false);
+
   useEffect(() => {
     if (incomingInvite) {
       setRoomId(incomingInvite.roomId);
@@ -64,15 +64,16 @@ export default function CoStudyArena({
     }
   }, [incomingInvite]);
 
-  // Canlı Socket Dinleyicileri
   useEffect(() => {
     const onRoomUpdated = (room) => {
       setRoomData(room);
       const playerIds = Object.keys(room.players);
-      if (playerIds.length === 2 && stage === 'waiting_partner') {
+      if (playerIds.length === 2) {
         const otherId = playerIds.find((id) => id !== String(currentUser.id));
-        setPartnerTopic(room.players[otherId].topic);
-        setStage('coin_toss');
+        if (otherId) setPartnerTopic(room.players[otherId].topic);
+        if (stage === 'waiting_partner') {
+          setStage('coin_toss');
+        }
       }
     };
 
@@ -81,6 +82,7 @@ export default function CoStudyArena({
       setCurrentIdx(0);
       setMyAnswer(null);
       setPartnerAnswer(null);
+      setAiExplanation('');
       setStage('ready_modal');
     };
 
@@ -95,15 +97,17 @@ export default function CoStudyArena({
       setPartnerAnswer(null);
       setShowCanvas(false);
       setChatNotes([]);
+      setAiExplanation('');
     };
 
-    const onStartSecondRound = ({ nextTopic, room }) => {
+    const onStartSecondRound = ({ room }) => {
       setActiveRound(1);
       setRoomData(room);
       setMyScannedCount(0);
       setMyAnswer(null);
       setPartnerAnswer(null);
       setShowCanvas(false);
+      setAiExplanation('');
       setStage('upload');
     };
 
@@ -112,6 +116,7 @@ export default function CoStudyArena({
       setRoomId(null);
       setSelectedFriend(null);
       setMyScannedCount(0);
+      setAiExplanation('');
     };
 
     const onReceiveNote = (note) => {
@@ -137,7 +142,33 @@ export default function CoStudyArena({
     };
   }, [currentUser.id, stage]);
 
-  // Davet Gönderme
+  // İki kişi de yanlış yaptıysa otomatik AI çözüm açıklamasını getir
+  useEffect(() => {
+    const q = mergedQuestions[currentIdx];
+    if (!q || myAnswer === null || partnerAnswer === null) return;
+
+    const bothWrong = myAnswer !== q.correctIndex && partnerAnswer !== q.correctIndex;
+    if (bothWrong && !aiExplanation && !loadingAiExplain) {
+      if (q.explanation) {
+        setAiExplanation(q.explanation);
+      } else {
+        setLoadingAiExplain(true);
+        apiRequest('/api/ocr/explain', {
+          method: 'POST',
+          body: JSON.stringify({
+            questionText: q.text,
+            options: q.options,
+            correctOption: q.options[q.correctIndex],
+            user1Choice: q.options[myAnswer],
+            user2Choice: q.options[partnerAnswer]
+          })
+        })
+          .then((res) => setAiExplanation(res.explanation))
+          .finally(() => setLoadingAiExplain(false));
+      }
+    }
+  }, [myAnswer, partnerAnswer, currentIdx, mergedQuestions]);
+
   const handleSendInvite = () => {
     if (!selectedFriend) return;
     const newRoomId = `room_${[currentUser.id, selectedFriend.id].sort().join('_')}`;
@@ -150,10 +181,14 @@ export default function CoStudyArena({
     setStage('waiting_partner');
   };
 
-  // Gelen Daveti Kabul Etme
   const handleAcceptIncoming = () => {
+    const inviteRoomId = incomingInvite.roomId;
+    setRoomId(inviteRoomId);
+    setSelectedFriend(incomingInvite.fromUser);
+    setPartnerTopic(incomingInvite.topic);
+
     socket.emit('accept_arena_invite', {
-      roomId: incomingInvite.roomId,
+      roomId: inviteRoomId,
       user: { id: currentUser.id, name: currentUser.name },
       partnerTopic: myTopic
     });
@@ -161,7 +196,6 @@ export default function CoStudyArena({
     setStage('coin_toss');
   };
 
-  // Gerçek Toplu Sayfa OCR Yükleme
   const handleBulkUpload = async (e) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
@@ -204,168 +238,186 @@ export default function CoStudyArena({
   };
 
   // =========================================================================
-  // 1. AŞAMA: DAVET GÖNDERME (+) VEYA GELEN DAVETİ KABUL ETME
+  // 1. AŞAMA: DAVET ALMA VEYA YENİ DAVET GÖNDERME (Bug önlendi!)
   // =========================================================================
   if (stage === 'invite_topics') {
+    // Eğer karşı taraftan gelen bir davet varsa SADECE kabul etme kartını göster
+    if (incomingInvite) {
+      return (
+        <div className="max-w-xl mx-auto bg-[#161920] border border-indigo-500 rounded-3xl p-6 md:p-8 space-y-6 shadow-2xl">
+          <div>
+            <span className="text-xs font-bold text-indigo-400 uppercase tracking-wider">
+              Canlı Çalışma Daveti Geldi
+            </span>
+            <h2 className="text-xl md:text-2xl font-bold text-white mt-1">
+              {incomingInvite.fromUser.name} seni ortak derse davet etti!
+            </h2>
+          </div>
+
+          <div className="bg-rose-500/10 border border-rose-500/30 rounded-2xl p-4 flex items-center gap-3">
+            <BookOpen className="w-5 h-5 text-rose-400 shrink-0" />
+            <div className="text-xs">
+              <span className="text-slate-400 block">{incomingInvite.fromUser.name}'in Seçtiği Konu:</span>
+              <strong className="text-white text-sm">{incomingInvite.topic}</strong>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-slate-300">
+              Senin Çalışmak İstediğin Konuyu Seç:
+            </label>
+            <select
+              value={myTopic}
+              onChange={(e) => setMyTopic(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-sm text-white outline-none"
+            >
+              {AVAILABLE_TOPICS.map((t) => <option key={t}>{t}</option>)}
+            </select>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-3">
+            <button
+              type="button"
+              onClick={handleAcceptIncoming}
+              className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-3.5 rounded-2xl text-xs transition shadow-lg"
+            >
+              Daveti Kabul Et ve Kuraya Geç
+            </button>
+            <button
+              type="button"
+              onClick={onClearInvite}
+              className="px-5 py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-slate-400 text-xs"
+            >
+              Reddet
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // Davet yoksa normal oda kurma ekranı
     return (
-      <div className="max-w-3xl mx-auto space-y-5">
-        {/* Eğer Eşinden Canlı Davet Geldiyse */}
-        {incomingInvite && (
-          <div className="bg-indigo-600/15 border border-indigo-500 rounded-3xl p-6 space-y-4">
-            <div className="flex items-center justify-between">
+      <div className="max-w-3xl mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-6">
+        <div>
+          <span className="text-xs font-semibold text-indigo-400 uppercase tracking-wider">
+            Canlı Eşleşme ve Konu Seçimi
+          </span>
+          <h2 className="text-xl md:text-2xl font-bold text-white mt-1">
+            Ortak Çalışma Arkadaşını Davet Et
+          </h2>
+          <p className="text-xs text-slate-400 mt-1">
+            Sağdaki <strong>+</strong> butonundan arkadaşını seç ve kendi çalışmak istediğin konuyu belirle.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="bg-slate-900/90 border border-indigo-500/30 rounded-2xl p-5 space-y-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white font-bold flex items-center justify-center">
+                {currentUser.name[0]}
+              </div>
               <div>
-                <span className="text-xs font-bold text-indigo-400 uppercase">Canlı Çalışma Daveti</span>
-                <h3 className="text-lg font-bold text-white mt-0.5">
-                  {incomingInvite.fromUser.name} seni ortak derse çağırıyor!
-                </h3>
-                <p className="text-xs text-slate-300 mt-1">
-                  Onun seçtiği konu: <strong>{incomingInvite.topic}</strong>
-                </p>
+                <div className="text-sm font-bold text-white">{currentUser.name} (Sen)</div>
+                <div className="text-[11px] text-emerald-400">Çevrimiçi</div>
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-3">
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Senin Çalışmak İstediğin Konu</label>
               <select
                 value={myTopic}
                 onChange={(e) => setMyTopic(e.target.value)}
-                className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white"
+                className="w-full bg-[#161920] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none"
               >
                 {AVAILABLE_TOPICS.map((t) => <option key={t}>{t}</option>)}
               </select>
-              <button
-                type="button"
-                onClick={handleAcceptIncoming}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-6 py-2.5 rounded-xl text-xs transition"
-              >
-                Daveti Kabul Et ve Kuraya Geç
-              </button>
             </div>
           </div>
-        )}
 
-        {/* Normal Oda Kurma Ekranı */}
-        <div className="bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-6">
-          <div>
-            <span className="text-xs font-semibold text-indigo-400 uppercase tracking-wider">
-              Canlı Eşleşme ve Konu Seçimi
-            </span>
-            <h2 className="text-xl md:text-2xl font-bold text-white mt-1">
-              Ortak Çalışma Arkadaşını Davet Et
-            </h2>
-            <p className="text-xs text-slate-400 mt-1">
-              Sağdaki <strong>+</strong> butonundan çevrimiçi arkadaşını seç ve kendi çalışmak istediğin konuyu belirle.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="bg-slate-900/90 border border-indigo-500/30 rounded-2xl p-5 space-y-3">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white font-bold flex items-center justify-center">
-                  {currentUser.name[0]}
-                </div>
-                <div>
-                  <div className="text-sm font-bold text-white">{currentUser.name} (Sen)</div>
-                  <div className="text-[11px] text-emerald-400">Çevrimiçi</div>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Senin Çalışmak İstediğin Konu</label>
-                <select
-                  value={myTopic}
-                  onChange={(e) => setMyTopic(e.target.value)}
-                  className="w-full bg-[#161920] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none"
+          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between space-y-3">
+            {!selectedFriend ? (
+              <div className="flex-1 flex flex-col items-center justify-center py-4 text-center space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowFriendPicker(!showFriendPicker)}
+                  className="w-12 h-12 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-400 flex items-center justify-center transition"
                 >
-                  {AVAILABLE_TOPICS.map((t) => <option key={t}>{t}</option>)}
-                </select>
-              </div>
-            </div>
+                  <Plus className="w-6 h-6" />
+                </button>
+                <div className="text-xs font-medium text-slate-300">Arkadaş Davet Et</div>
 
-            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between space-y-3">
-              {!selectedFriend ? (
-                <div className="flex-1 flex flex-col items-center justify-center py-4 text-center space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowFriendPicker(!showFriendPicker)}
-                    className="w-12 h-12 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-400 flex items-center justify-center transition"
-                  >
-                    <Plus className="w-6 h-6" />
-                  </button>
-                  <div className="text-xs font-medium text-slate-300">Arkadaş Davet Et</div>
-
-                  {showFriendPicker && (
-                    <div className="w-full pt-2 space-y-1.5 text-left">
-                      {friends.map((f) => {
-                        const isOnline = onlineUserIds.includes(String(f.id));
-                        return (
-                          <button
-                            key={f.id}
-                            type="button"
-                            onClick={() => { setSelectedFriend(f); setShowFriendPicker(false); }}
-                            className="w-full p-2.5 rounded-xl bg-[#161920] hover:bg-slate-800 border border-slate-700 text-xs text-white flex items-center justify-between"
-                          >
-                            <span>{f.name}</span>
-                            <span className={`text-[11px] ${isOnline ? 'text-emerald-400' : 'text-slate-500'}`}>
-                              {isOnline ? 'Çevrimiçi' : 'Çevrimdışı'}
-                            </span>
-                          </button>
-                        );
-                      })}
-                      <button
-                        type="button"
-                        onClick={onNavigateFriends}
-                        className="w-full text-center text-[11px] text-indigo-400 hover:underline pt-1"
-                      >
-                        + Davet Kodu ile Yeni Arkadaş Ekle
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="flex-1 flex flex-col justify-center space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-rose-500 text-white font-bold flex items-center justify-center">
-                        {selectedFriend.name[0]}
-                      </div>
-                      <div>
-                        <div className="text-sm font-bold text-white">{selectedFriend.name}</div>
-                        <div className="text-[11px] text-slate-400">Davet Edilecek</div>
-                      </div>
-                    </div>
+                {showFriendPicker && (
+                  <div className="w-full pt-2 space-y-1.5 text-left">
+                    {friends.map((f) => {
+                      const isOnline = onlineUserIds.includes(String(f.id));
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => { setSelectedFriend(f); setShowFriendPicker(false); }}
+                          className="w-full p-2.5 rounded-xl bg-[#161920] hover:bg-slate-800 border border-slate-700 text-xs text-white flex items-center justify-between"
+                        >
+                          <span>{f.name}</span>
+                          <span className={`text-[11px] ${isOnline ? 'text-emerald-400' : 'text-slate-500'}`}>
+                            {isOnline ? 'Çevrimiçi' : 'Çevrimdışı'}
+                          </span>
+                        </button>
+                      );
+                    })}
                     <button
                       type="button"
-                      onClick={() => setSelectedFriend(null)}
-                      className="text-[11px] text-slate-500 hover:text-slate-300"
+                      onClick={onNavigateFriends}
+                      className="w-full text-center text-[11px] text-indigo-400 hover:underline pt-1"
                     >
-                      Değiştir
+                      + Davet Kodu ile Yeni Arkadaş Ekle
                     </button>
                   </div>
-                  <p className="text-[11px] text-slate-400">
-                    Davet gönderdiğinde {selectedFriend.name} kendi ekranından çalışmak istediği konuyu seçecek.
-                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="flex-1 flex flex-col justify-center space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-rose-500 text-white font-bold flex items-center justify-center">
+                      {selectedFriend.name[0]}
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-white">{selectedFriend.name}</div>
+                      <div className="text-[11px] text-slate-400">Davet Edilecek</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFriend(null)}
+                    className="text-[11px] text-slate-500 hover:text-slate-300"
+                  >
+                    Değiştir
+                  </button>
                 </div>
-              )}
-            </div>
+                <p className="text-[11px] text-slate-400">
+                  Davet gönderdiğinde {selectedFriend.name} kendi ekranından çalışmak istediği konuyu seçecek ve ikiniz de birbirinizin konusunu göreceksiniz.
+                </p>
+              </div>
+            )}
           </div>
-
-          {selectedFriend && (
-            <button
-              type="button"
-              onClick={handleSendInvite}
-              className="w-full bg-gradient-to-r from-indigo-600 to-rose-500 hover:opacity-95 text-white font-semibold py-3.5 rounded-2xl flex items-center justify-center gap-2 shadow-lg transition"
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>{selectedFriend.name}'e Canlı Ders Daveti Gönder</span>
-            </button>
-          )}
         </div>
+
+        {selectedFriend && (
+          <button
+            type="button"
+            onClick={handleSendInvite}
+            className="w-full bg-gradient-to-r from-indigo-600 to-rose-500 hover:opacity-95 text-white font-semibold py-3.5 rounded-2xl flex items-center justify-center gap-2 shadow-lg transition"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>{selectedFriend.name}'e Canlı Ders Daveti Gönder</span>
+          </button>
+        )}
       </div>
     );
   }
 
   // =========================================================================
-  // BEKLEME EKRANI: ARKADAŞIN DAVETİ KABUL ETMESİ BEKLENİYOR
+  // BEKLEME EKRANI
   // =========================================================================
   if (stage === 'waiting_partner') {
     return (
@@ -386,6 +438,7 @@ export default function CoStudyArena({
     return (
       <CoinTossModal
         roomId={roomId}
+        roomData={roomData}
         currentUser={currentUser}
         partnerUser={selectedFriend}
         userTopic={myTopic}
@@ -400,7 +453,7 @@ export default function CoStudyArena({
   }
 
   // =========================================================================
-  // 3. AŞAMA: GERÇEK TOPLU TEST SAYFASI TARAMA (AI OCR)
+  // 3. AŞAMA: TOPLU TEST SAYFASI TARAMA (AI OCR)
   // =========================================================================
   if (stage === 'upload') {
     const activeTopicName = topicQueue[activeRound] || myTopic;
@@ -427,7 +480,6 @@ export default function CoStudyArena({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {/* Senin Yükleme Kutun */}
           <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-4">
             <div className="flex justify-between text-xs">
               <span className="font-bold text-white">{currentUser.name} (Sen)</span>
@@ -454,7 +506,6 @@ export default function CoStudyArena({
             )}
           </div>
 
-          {/* Eşinin Canlı Durumu */}
           <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-4">
             <div className="flex justify-between text-xs">
               <span className="font-bold text-white">{selectedFriend?.name}</span>
@@ -504,7 +555,7 @@ export default function CoStudyArena({
   }
 
   // =========================================================================
-  // 5. AŞAMA: CANLI SENKRONİZE DÜELLO + YEŞİL/KIRMIZI TON + CANLI TUVAL
+  // 5. AŞAMA: CANLI SENKRONİZE DÜELLO + YEŞİL/KIRMIZI TON + AI ÖĞRETMEN
   // =========================================================================
   const currentQuestion = mergedQuestions[currentIdx];
   if (!currentQuestion) return null;
@@ -512,6 +563,7 @@ export default function CoStudyArena({
   const bothAnswered = myAnswer !== null && partnerAnswer !== null;
   const isMyCorrect = myAnswer === currentQuestion.correctIndex;
   const isPartnerCorrect = partnerAnswer === currentQuestion.correctIndex;
+  const bothWrong = bothAnswered && !isMyCorrect && !isPartnerCorrect;
 
   let cardFeedbackStyle = 'bg-[#161920] border-slate-800';
   if (bothAnswered) {
@@ -619,6 +671,26 @@ export default function CoStudyArena({
                 </button>
               </div>
             </div>
+
+            {/* İKİSİ DE YANLIŞ YAPTIYSA OTOMATİK AÇILAN AI ÖĞRETMEN AÇIKLAMASI */}
+            {bothWrong && (
+              <div className="bg-indigo-950/60 border border-indigo-500/40 rounded-2xl p-4 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-indigo-300">
+                  <Bot className="w-4 h-4 text-indigo-400" />
+                  <span>İkiniz de Yanlış Yaptınız — Yapay Zeka Çözüm Analizi</span>
+                </div>
+                {loadingAiExplain ? (
+                  <div className="flex items-center gap-2 text-xs text-slate-400 py-1">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Soru analiz ediliyor...</span>
+                  </div>
+                ) : (
+                  <p className="text-xs md:text-sm text-slate-200 leading-relaxed">
+                    {aiExplanation}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Canlı Açıklama Mesajları */}
             <div className="bg-slate-950/60 border border-slate-800 rounded-2xl p-3.5 space-y-2.5">

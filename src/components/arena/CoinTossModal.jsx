@@ -1,6 +1,7 @@
 /**
  * DOSYA: src/components/arena/CoinTossModal.jsx
- * AMAÇ: Sunucu üzerinde Yazı-Tura kurası çeker ve iki ekranda aynı anda sonucu gösterir.
+ * AMAÇ: İki kullanıcının seçtiği konuları canlı gösterir ve Yazı/Tura seçimini
+ *       anlık senkronize eder (biri Yazı seçerse diğeri otomatik Tura olur).
  */
 
 import React, { useState, useEffect } from 'react';
@@ -9,15 +10,25 @@ import { Coins, Sparkles, ArrowRight, CheckCircle2 } from 'lucide-react';
 
 export default function CoinTossModal({
   roomId,
+  roomData,
   currentUser,
   partnerUser,
   userTopic,
   partnerTopic,
   onCompleteToss
 }) {
-  const [userSide, setUserSide] = useState('Yazı');
   const [isFlipping, setIsFlipping] = useState(false);
   const [tossResult, setTossResult] = useState(null);
+
+  const myPlayer = roomData?.players?.[currentUser.id];
+  const otherPlayer = roomData
+    ? Object.values(roomData.players).find((p) => String(p.id) !== String(currentUser.id))
+    : null;
+
+  const mySide = myPlayer?.coinSide || 'Yazı';
+  const otherSide = otherPlayer?.coinSide || (mySide === 'Yazı' ? 'Tura' : 'Yazı');
+  const displayMyTopic = myPlayer?.topic || userTopic;
+  const displayPartnerTopic = otherPlayer?.topic || partnerTopic;
 
   useEffect(() => {
     const handleResult = (res) => {
@@ -32,13 +43,18 @@ export default function CoinTossModal({
     return () => socket.off('coin_toss_result', handleResult);
   }, []);
 
+  const handleSelectSide = (chosenSide) => {
+    if (isFlipping) return;
+    socket.emit('select_coin_side', {
+      roomId,
+      userId: currentUser.id,
+      chosenSide
+    });
+  };
+
   const handleFlipCoin = () => {
     setIsFlipping(true);
-    socket.emit('trigger_coin_toss', {
-      roomId,
-      callerId: currentUser.id,
-      callerSide: userSide
-    });
+    socket.emit('trigger_coin_toss', { roomId });
   };
 
   return (
@@ -53,14 +69,26 @@ export default function CoinTossModal({
         </p>
       </div>
 
+      {/* İki Tarafın Seçtiği Konular & Canlı Yazı/Tura Durumu */}
       <div className="grid grid-cols-2 gap-3 text-left">
-        <div className="p-3.5 rounded-2xl bg-indigo-500/10 border border-indigo-500/30">
-          <div className="text-[11px] text-indigo-300 font-semibold">{currentUser.name} ({userSide})</div>
-          <div className="text-xs font-bold text-white mt-1">{userTopic}</div>
+        <div className="p-4 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-indigo-300 font-semibold">{currentUser.name} (Sen)</span>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-600 text-white">
+              {mySide}
+            </span>
+          </div>
+          <div className="text-xs font-bold text-white pt-1">{displayMyTopic}</div>
         </div>
-        <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/30">
-          <div className="text-[11px] text-rose-300 font-semibold">{partnerUser?.name}</div>
-          <div className="text-xs font-bold text-white mt-1">{partnerTopic}</div>
+
+        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-rose-300 font-semibold">{partnerUser?.name}</span>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-600 text-white">
+              {otherSide}
+            </span>
+          </div>
+          <div className="text-xs font-bold text-white pt-1">{displayPartnerTopic}</div>
         </div>
       </div>
 
@@ -72,11 +100,11 @@ export default function CoinTossModal({
                 key={side}
                 type="button"
                 disabled={isFlipping}
-                onClick={() => setUserSide(side)}
+                onClick={() => handleSelectSide(side)}
                 className={`px-5 py-2.5 rounded-xl text-xs font-bold border transition ${
-                  userSide === side
-                    ? 'bg-amber-500 text-slate-950 border-amber-400'
-                    : 'bg-slate-900 border-slate-700 text-slate-300'
+                  mySide === side
+                    ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-lg'
+                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
                 }`}
               >
                 {side} Seç
@@ -90,7 +118,7 @@ export default function CoinTossModal({
                 isFlipping ? 'animate-spin' : ''
               }`}
             >
-              {isFlipping ? <Coins className="w-8 h-8" /> : userSide}
+              {isFlipping ? <Coins className="w-8 h-8" /> : mySide}
             </div>
           </div>
 
