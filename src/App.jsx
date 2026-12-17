@@ -6,17 +6,22 @@ import RoadmapView from './components/RoadmapView';
 import UserProfile from './components/UserProfile';
 import FriendManager from './components/FriendManager';
 import NotesView from './components/NotesView';
+import FocusRoom from './components/FocusRoom';
+import MockExamsView from './components/MockExamsView';
 import CoStudyArena from './components/arena/CoStudyArena';
 import { FUNNY_TITLES } from './data/roadmaps';
+import { isSoundEnabled, setSoundEnabled, playNotifyChime } from './utils/sound';
 import {
-  BookOpen, Swords, UserCircle, Users, Flame, LogOut,
-  BellRing, BookmarkCheck, PanelLeftClose, PanelLeftOpen, Sparkles, X
+  BookOpen, Swords, UserCircle, Users, Flame, LogOut, BellRing,
+  BookmarkCheck, PanelLeftClose, PanelLeftOpen, Sparkles, X,
+  Timer, FileBarChart2, Volume2, VolumeX
 } from 'lucide-react';
 
 export default function App() {
   const [flowStep, setFlowStep] = useState('auth');
   const [activeTab, setActiveTab] = useState('roadmap');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [soundOn, setSoundOn] = useState(isSoundEnabled());
   const [currentUser, setCurrentUser] = useState(null);
   const [friends, setFriends] = useState([]);
   const [incomingRequests, setIncomingRequests] = useState([]);
@@ -26,8 +31,15 @@ export default function App() {
   const [recoveredRoom, setRecoveredRoom] = useState(null);
   const [toast, setToast] = useState(null);
 
+  const toggleSound = () => {
+    const next = !soundOn;
+    setSoundOn(next);
+    setSoundEnabled(next);
+  };
+
   const showToast = useCallback((message) => {
     setToast(message);
+    playNotifyChime();
     setTimeout(() => setToast(null), 4000);
   }, []);
 
@@ -53,16 +65,15 @@ export default function App() {
 
   useEffect(() => {
     if (!currentUser?.id) return;
-
     socket.connect();
     socket.emit('register_online', { userId: currentUser.id, userName: currentUser.name });
 
     socket.on('online_users_update', (ids) => setOnlineUserIds(ids));
-    socket.on('receive_arena_invite', (inviteData) => setIncomingInvite(inviteData));
-    socket.on('rejoin_active_room', (room) => {
-      setRecoveredRoom(room);
-      setActiveTab('arena');
+    socket.on('receive_arena_invite', (inviteData) => {
+      setIncomingInvite(inviteData);
+      playNotifyChime();
     });
+    socket.on('rejoin_active_room', (room) => { setRecoveredRoom(room); setActiveTab('arena'); });
     socket.on('friend_request_received', ({ fromUser }) => {
       showToast(`${fromUser.name} sana arkadaşlık isteği gönderdi.`);
       fetchFriendsData(currentUser.id);
@@ -73,7 +84,6 @@ export default function App() {
     });
 
     fetchFriendsData(currentUser.id);
-
     return () => {
       socket.off('online_users_update');
       socket.off('receive_arena_invite');
@@ -89,9 +99,7 @@ export default function App() {
     setCurrentUser(merged);
     localStorage.setItem('bc_user', JSON.stringify(merged));
     try {
-      await apiRequest(`/api/auth/profile/${currentUser.id}`, {
-        method: 'PUT', body: JSON.stringify(updatedFields)
-      });
+      await apiRequest(`/api/auth/profile/${currentUser.id}`, { method: 'PUT', body: JSON.stringify(updatedFields) });
     } catch (err) { console.error(err); }
   };
 
@@ -104,45 +112,31 @@ export default function App() {
   };
 
   if (flowStep === 'auth' || !currentUser) {
-    return (
-      <AuthScreen onAuthSuccess={({ user, isNewUser }) => {
-        setCurrentUser(user);
-        setFlowStep(isNewUser || !user.roadmap?.length ? 'onboarding' : 'app');
-      }} />
-    );
+    return <AuthScreen onAuthSuccess={({ user, isNewUser }) => { setCurrentUser(user); setFlowStep(isNewUser || !user.roadmap?.length ? 'onboarding' : 'app'); }} />;
   }
 
   if (flowStep === 'onboarding') {
-    return (
-      <ExamOnboarding userName={currentUser.name} onComplete={async ({ exam, track, roadmap }) => {
-        await syncProfileToDB({ exam, track, roadmap });
-        setFlowStep('app'); setActiveTab('roadmap');
-      }} />
-    );
+    return <ExamOnboarding userName={currentUser.name} onComplete={async ({ exam, track, roadmap }) => { await syncProfileToDB({ exam, track, roadmap }); setFlowStep('app'); setActiveTab('roadmap'); }} />;
   }
 
   const handleToggleTopic = async (cId, tId) => {
-    const updated = (currentUser.roadmap || []).map((c) => c.id !== cId ? c : {
-      ...c, topics: c.topics.map((t) => t.id !== tId ? t : { ...t, status: t.status === 'todo' ? 'studying' : t.status === 'studying' ? 'done' : 'todo' })
-    });
+    const updated = (currentUser.roadmap || []).map((c) => c.id !== cId ? c : { ...c, topics: c.topics.map((t) => t.id !== tId ? t : { ...t, status: t.status === 'todo' ? 'studying' : t.status === 'studying' ? 'done' : 'todo' }) });
     await syncProfileToDB({ roadmap: updated });
   };
   const handleAddTopic = async (cId, title) => {
-    const updated = (currentUser.roadmap || []).map((c) => c.id !== cId ? c : {
-      ...c, topics: [...c.topics, { id: `custom-${Date.now()}`, title, status: 'todo' }]
-    });
+    const updated = (currentUser.roadmap || []).map((c) => c.id !== cId ? c : { ...c, topics: [...c.topics, { id: `custom-${Date.now()}`, title, status: 'todo' }] });
     await syncProfileToDB({ roadmap: updated });
   };
   const handleDeleteTopic = async (cId, tId) => {
-    const updated = (currentUser.roadmap || []).map((c) => c.id !== cId ? c : {
-      ...c, topics: c.topics.filter((t) => t.id !== tId)
-    });
+    const updated = (currentUser.roadmap || []).map((c) => c.id !== cId ? c : { ...c, topics: c.topics.filter((t) => t.id !== tId) });
     await syncProfileToDB({ roadmap: updated });
   };
 
   const activeTitle = currentUser.funny_title || FUNNY_TITLES[0];
   const navItems = [
     { id: 'arena', label: 'Ortak Ders & Düello', shortLabel: 'Düello', Icon: Swords, badge: !!incomingInvite },
+    { id: 'focus', label: 'Odaklanma (Pomodoro)', shortLabel: 'Odak', Icon: Timer },
+    { id: 'mock_exams', label: 'Denemeler & Netler', shortLabel: 'Deneme', Icon: FileBarChart2 },
     { id: 'roadmap', label: 'Kişisel Roadmap', shortLabel: 'Roadmap', Icon: BookOpen },
     { id: 'notes', label: 'Notlarım', shortLabel: 'Notlarım', Icon: BookmarkCheck },
     { id: 'friends', label: 'Arkadaşlarım', shortLabel: 'Arkadaşlar', Icon: Users, badge: incomingRequests.length > 0 },
@@ -203,7 +197,10 @@ export default function App() {
             <span className="text-sm font-semibold text-white">{currentUser.name}</span>
             <span className="text-xs px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-400 border border-indigo-500/20">{currentUser.exam} {currentUser.track}</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <button type="button" onClick={toggleSound} className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300" title={soundOn ? 'Sesleri Kapat' : 'Sesleri Aç'}>
+              {soundOn ? <Volume2 className="w-4 h-4 text-emerald-400" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
+            </button>
             {incomingInvite && activeTab !== 'arena' && (
               <button onClick={() => setActiveTab('arena')} className="flex items-center gap-1.5 text-xs font-semibold bg-rose-500 text-white px-3 py-1.5 rounded-xl animate-pulse">
                 <BellRing className="w-3.5 h-3.5" /><span>{incomingInvite.fromUser.name} Davet Etti!</span>
@@ -219,34 +216,19 @@ export default function App() {
         </header>
 
         <div className="flex-1 p-4 md:p-8">
-          {activeTab === 'arena' && (
-            <CoStudyArena
-              currentUser={currentUser} friends={friends} onlineUserIds={onlineUserIds}
-              incomingInvite={incomingInvite} recoveredRoom={recoveredRoom}
-              onClearRecoveredRoom={() => setRecoveredRoom(null)}
-              onClearInvite={() => setIncomingInvite(null)}
-              onNavigateFriends={() => setActiveTab('friends')}
-              onNotify={showToast}
-            />
-          )}
+          {activeTab === 'arena' && <CoStudyArena currentUser={currentUser} friends={friends} onlineUserIds={onlineUserIds} incomingInvite={incomingInvite} recoveredRoom={recoveredRoom} onClearRecoveredRoom={() => setRecoveredRoom(null)} onClearInvite={() => setIncomingInvite(null)} onNavigateFriends={() => setActiveTab('friends')} onNotify={showToast} />}
+          {activeTab === 'focus' && <FocusRoom currentUser={currentUser} friends={friends} onNotify={showToast} soundEnabled={soundOn} onToggleSound={toggleSound} />}
+          {activeTab === 'mock_exams' && <MockExamsView currentUser={currentUser} onNotify={showToast} />}
           {activeTab === 'roadmap' && <RoadmapView exam={currentUser.exam} track={currentUser.track} roadmap={currentUser.roadmap || []} onToggleTopic={handleToggleTopic} onAddTopic={handleAddTopic} onDeleteTopic={handleDeleteTopic} onChangeExam={() => setFlowStep('onboarding')} />}
           {activeTab === 'notes' && <NotesView userId={currentUser.id} />}
-          {activeTab === 'friends' && (
-            <FriendManager
-              currentUser={currentUser} friends={friends}
-              incomingRequests={incomingRequests} outgoingRequests={outgoingRequests}
-              onlineUserIds={onlineUserIds}
-              onRefreshFriends={() => fetchFriendsData(currentUser.id)}
-              onNotify={showToast}
-            />
-          )}
+          {activeTab === 'friends' && <FriendManager currentUser={currentUser} friends={friends} incomingRequests={incomingRequests} outgoingRequests={outgoingRequests} onlineUserIds={onlineUserIds} onRefreshFriends={() => fetchFriendsData(currentUser.id)} onNotify={showToast} />}
           {activeTab === 'profile' && <UserProfile userId={currentUser.id} profile={{ name: currentUser.name, exam: currentUser.exam, track: currentUser.track, avatarUrl: currentUser.avatar_url, funnyTitle: activeTitle, motto: currentUser.motto }} onUpdateProfile={(u) => syncProfileToDB({ avatar_url: u.avatarUrl, funny_title: u.funnyTitle, motto: u.motto })} />}
         </div>
       </main>
 
       <nav className="md:hidden fixed bottom-0 inset-x-0 bg-[#161920]/95 backdrop-blur-md border-t border-slate-800 flex justify-around py-2.5 z-40">
-        {navItems.map(({ id, shortLabel, Icon }) => (
-          <button key={id} onClick={() => setActiveTab(id)} className={`flex flex-col items-center gap-1 text-[11px] font-medium ${activeTab === id ? 'text-indigo-400' : 'text-slate-400'}`}>
+        {navItems.slice(0, 5).map(({ id, shortLabel, Icon }) => (
+          <button key={id} onClick={() => setActiveTab(id)} className={`flex flex-col items-center gap-1 text-[10px] font-medium ${activeTab === id ? 'text-indigo-400' : 'text-slate-400'}`}>
             <Icon className="w-5 h-5" /><span>{shortLabel}</span>
           </button>
         ))}
