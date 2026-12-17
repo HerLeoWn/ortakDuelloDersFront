@@ -9,7 +9,7 @@ import StudyWizard from './StudyWizard';
 import CelebrationModal from './CelebrationModal';
 import {
   Flame, CalendarDays, Trophy, CheckCircle2, Circle, Coffee,
-  Settings2, Star, Clock, Sparkles, Award
+  Settings2, Star, Clock, Sparkles, Award, Compass, RefreshCw
 } from 'lucide-react';
 
 const BADGE_RULES = [
@@ -19,7 +19,9 @@ const BADGE_RULES = [
   { id: 'full_week', label: 'Eksiksiz Hafta', minDays: 6 }
 ];
 
-const ZIGZAG_OFFSETS = ['ml-0', 'ml-12', 'ml-24', 'ml-12', 'ml-0', '-ml-12', 'ml-0'];
+// Kıvrımlı haftalık patika için X koordinatları (%)
+const X_PATTERN = [50, 74, 50, 26];
+const STEP_Y = 122;
 
 export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicStatus }) {
   const userId = currentUser?.id;
@@ -29,8 +31,7 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
   const [celebration, setCelebration] = useState(null);
 
   useEffect(() => {
-    const loaded = loadJourneyState(userId);
-    setJourney(loaded);
+    setJourney(loadJourneyState(userId));
   }, [userId]);
 
   const persist = (next) => {
@@ -65,7 +66,12 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
     for (const c of currentUser?.roadmap || []) {
       for (const t of c.topics || []) {
         if (t.status !== 'done' && c.subject !== currentSubject) {
-          candidates.push({ topicId: t.id, topicTitle: t.title, subject: c.subject, category: c.category || '' });
+          candidates.push({
+            topicId: t.id,
+            topicTitle: t.title,
+            subject: c.subject,
+            category: c.category || ''
+          });
         }
       }
     }
@@ -80,7 +86,14 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
         ...day,
         tasks: day.tasks.map((t) =>
           t.id === taskId
-            ? { ...t, subject: pick.subject, category: pick.category, topicId: pick.topicId, topicTitle: pick.topicTitle, completed: false }
+            ? {
+                ...t,
+                subject: pick.subject,
+                category: pick.category,
+                topicId: pick.topicId,
+                topicTitle: pick.topicTitle,
+                completed: false
+              }
             : t
         )
       };
@@ -159,6 +172,25 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
     journey.weekPlan.find((d) => d.dayId === selectedDayId) || journey.weekPlan[0];
   const todayId = new Date().getDay();
 
+  // Kıvrımlı SVG yolu hesaplama
+  const nodes = journey.weekPlan.map((day, idx) => ({
+    day,
+    idx,
+    x: X_PATTERN[idx % X_PATTERN.length],
+    y: 58 + idx * STEP_Y
+  }));
+  const pathHeight = Math.max(220, nodes.length * STEP_Y + 24);
+  const curveD = nodes.reduce((acc, node, i) => {
+    if (i === 0) return `M ${node.x * 3.2} ${node.y}`;
+    const prev = nodes[i - 1];
+    const x1 = prev.x * 3.2;
+    const y1 = prev.y;
+    const x2 = node.x * 3.2;
+    const y2 = node.y;
+    const midY = (y1 + y2) / 2;
+    return `${acc} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
+  }, '');
+
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       {celebration && (
@@ -170,10 +202,10 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
         />
       )}
 
-      {/* Üst Bilgi Paneli (Geri Sayım, Seri, XP, Ayarlar) */}
-      <div className="bg-[#161920] border border-slate-800 rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4">
+      {/* Üst Bilgi Paneli */}
+      <div className="bg-[#161920] border border-white/10 rounded-[28px] p-5 bg-gradient-to-r from-indigo-500/10 via-transparent to-emerald-500/10 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="bg-indigo-500/15 border border-indigo-500/30 rounded-2xl px-4 py-2.5">
+          <div className="bg-indigo-500/15 border border-indigo-400/30 rounded-2xl px-4 py-2.5">
             <div className="flex items-center gap-1.5 text-[10px] font-bold text-indigo-300 uppercase">
               <CalendarDays className="w-3.5 h-3.5" />
               <span>{currentUser?.exam || 'Sınav'} Sayacı</span>
@@ -184,7 +216,7 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
             <div className="text-[10px] text-slate-400">{formatDateTR(journey.examDate)}</div>
           </div>
 
-          <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl px-4 py-2.5 text-center">
+          <div className="bg-amber-500/10 border border-amber-400/30 rounded-2xl px-4 py-2.5 text-center">
             <div className="flex items-center gap-1 text-amber-400 font-bold text-base">
               <Flame className="w-4 h-4" />
               <span>{journey.streak || 0}</span>
@@ -192,7 +224,7 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
             <div className="text-[10px] text-slate-400">Seri</div>
           </div>
 
-          <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl px-4 py-2.5 text-center">
+          <div className="bg-emerald-500/10 border border-emerald-400/30 rounded-2xl px-4 py-2.5 text-center">
             <div className="flex items-center gap-1 text-emerald-400 font-bold text-base">
               <Sparkles className="w-4 h-4" />
               <span>{journey.xp || 0} XP</span>
@@ -204,7 +236,7 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
         <button
           type="button"
           onClick={() => setEditing(true)}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 px-3.5 py-2.5 rounded-xl"
+          className="inline-flex items-center gap-1.5 text-xs font-bold bg-slate-900 hover:bg-slate-800 border border-slate-700 border-b-[3px] border-b-slate-950 active:translate-y-0.5 text-slate-200 px-4 py-2.5 rounded-xl transition"
         >
           <Settings2 className="w-3.5 h-3.5" />
           <span>Planı Düzenle</span>
@@ -224,7 +256,7 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
               key={b.id}
               className={`text-[11px] font-semibold px-3 py-1 rounded-full border ${
                 earned
-                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                  ? 'bg-amber-500/15 border-amber-400/40 text-amber-300'
                   : 'bg-slate-900 border-slate-800 text-slate-600'
               }`}
             >
@@ -234,50 +266,100 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
         })}
       </div>
 
-      {/* Ana Alan: Duolingo Tarzı Yol + Seçili Günün Görev Kartı */}
+      {/* Ana Alan: Kıvrımlı Haftalık Patika + Seçili Günün Görev Kartı */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-        {/* Kıvrımlı Haftalık Yol */}
-        <div className="md:col-span-5 bg-[#161920] border border-slate-800 rounded-3xl p-6 flex flex-col items-center space-y-4">
-          <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-            Haftalık Çalışma Yolu ({journey.weeklyHours} Saat)
+        {/* Kıvrımlı Haftalık Çalışma Patikası */}
+        <div className="md:col-span-5 bg-[#161920] border border-white/10 rounded-[28px] p-5 flex flex-col items-center">
+          <div className="w-full mb-2 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 px-4 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Compass className="w-4 h-4 text-indigo-300 shrink-0" />
+              <span className="text-xs font-bold text-white">Haftalık Patikan</span>
+            </div>
+            <span className="text-[11px] font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/25 px-2 py-0.5 rounded-full">
+              {journey.weeklyHours} sa
+            </span>
           </div>
 
-          <div className="flex flex-col items-center gap-4 py-2 w-full">
-            {journey.weekPlan.map((day, idx) => {
+          <div className="relative mx-auto w-full max-w-[320px]" style={{ height: pathHeight }}>
+            {nodes.length > 1 && (
+              <svg
+                viewBox={`0 0 320 ${pathHeight}`}
+                className="absolute inset-0 w-full h-full pointer-events-none"
+                preserveAspectRatio="none"
+              >
+                <path
+                  d={curveD}
+                  fill="none"
+                  stroke="rgba(99, 102, 241, 0.14)"
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                />
+                <path
+                  d={curveD}
+                  fill="none"
+                  stroke="rgba(148, 163, 184, 0.35)"
+                  strokeWidth="4"
+                  strokeDasharray="8 10"
+                  strokeLinecap="round"
+                />
+              </svg>
+            )}
+
+            {nodes.map(({ day, x, y }) => {
               const allDone = !day.isOffDay && day.tasks.length > 0 && day.tasks.every((t) => t.completed);
               const isSelected = day.dayId === selectedDay?.dayId;
               const isToday = day.dayId === todayId;
-              const offset = ZIGZAG_OFFSETS[idx % ZIGZAG_OFFSETS.length];
 
               return (
-                <div key={day.dayId} className={`flex flex-col items-center transition ${offset}`}>
+                <div
+                  key={day.dayId}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                  style={{ left: `${x}%`, top: `${y}px` }}
+                >
+                  <div className="relative">
+                    {isToday && !allDone && (
+                      <span className="absolute -inset-2 rounded-full bg-indigo-500/25 animate-ping pointer-events-none" />
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDayId(day.dayId)}
+                      className={`relative w-[64px] h-[64px] rounded-full flex items-center justify-center transition-all duration-150 hover:-translate-y-0.5 active:translate-y-1 active:border-b-2 ${
+                        allDone
+                          ? 'bg-gradient-to-b from-emerald-400 to-emerald-500 border-b-[6px] border-emerald-700 text-white shadow-lg shadow-emerald-950/60'
+                          : day.isOffDay
+                          ? 'bg-gradient-to-b from-amber-400/25 to-amber-500/20 border-b-[6px] border-amber-700/60 text-amber-200'
+                          : isSelected
+                          ? 'bg-gradient-to-b from-indigo-400 to-indigo-600 border-b-[6px] border-indigo-800 text-white scale-105 shadow-lg shadow-indigo-950/70'
+                          : 'bg-gradient-to-b from-slate-700 to-slate-800 border-b-[6px] border-slate-950 text-slate-200 hover:from-slate-600 hover:to-slate-700 shadow-lg shadow-black/40'
+                      }`}
+                    >
+                      <span className="absolute top-1.5 w-9 h-2.5 rounded-full bg-white/25 pointer-events-none" />
+                      {allDone ? (
+                        <Star className="w-7 h-7 fill-amber-200 text-amber-100 drop-shadow" />
+                      ) : day.isOffDay ? (
+                        <Coffee className="w-6 h-6" />
+                      ) : (
+                        <span className="text-xs font-black tracking-tight">{day.short}</span>
+                      )}
+                    </button>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => setSelectedDayId(day.dayId)}
-                    className={`relative w-16 h-16 rounded-full border-4 flex flex-col items-center justify-center transition-transform active:scale-95 ${
+                    className={`mt-2 px-2.5 py-0.5 rounded-xl text-[11px] font-semibold border transition whitespace-nowrap ${
                       allDone
-                        ? 'bg-emerald-600 border-emerald-300 text-white shadow-lg shadow-emerald-900/50'
-                        : day.isOffDay
-                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
                         : isSelected
-                        ? 'bg-indigo-600 border-indigo-300 text-white scale-110 shadow-lg shadow-indigo-900/60'
-                        : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                        ? 'bg-indigo-500/15 border-indigo-500/35 text-indigo-100'
+                        : day.isOffDay
+                        ? 'bg-amber-500/10 border-amber-500/20 text-amber-200'
+                        : 'bg-slate-900/90 border-slate-800 text-slate-300'
                     }`}
                   >
-                    {isToday && !allDone && (
-                      <span className="absolute -inset-1.5 rounded-full border-2 border-indigo-400/50 animate-ping pointer-events-none" />
-                    )}
-                    {allDone ? (
-                      <Star className="w-6 h-6 fill-amber-300 text-amber-300" />
-                    ) : day.isOffDay ? (
-                      <Coffee className="w-5 h-5" />
-                    ) : (
-                      <span className="text-xs font-extrabold">{day.short}</span>
-                    )}
+                    {day.label} {isToday ? '• Bugün' : ''}
                   </button>
-                  <span className={`text-[11px] font-semibold mt-1.5 ${isSelected ? 'text-white' : 'text-slate-400'}`}>
-                    {day.label} {isToday ? '(Bugün)' : ''}
-                  </span>
                 </div>
               );
             })}
@@ -285,10 +367,10 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
         </div>
 
         {/* Seçili Günün Görev Kartı */}
-        <div className="md:col-span-7 bg-[#161920] border border-slate-800 rounded-3xl p-6 space-y-4">
+        <div className="md:col-span-7 bg-[#161920] border border-white/10 rounded-[28px] p-6 space-y-4">
           <div className="flex items-center justify-between border-b border-slate-800 pb-4">
             <div>
-              <span className="text-[11px] font-bold text-indigo-400 uppercase tracking-wider">
+              <span className="text-[11px] font-bold text-indigo-300 uppercase tracking-wider">
                 {selectedDay.dayId === todayId ? 'Bugünkü Görevler' : 'Seçili Gün'}
               </span>
               <h3 className="text-xl font-bold text-white">{selectedDay.label}</h3>
@@ -301,8 +383,10 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
 
           {selectedDay.isOffDay ? (
             <div className="py-10 text-center space-y-2">
-              <Coffee className="w-10 h-10 text-amber-400 mx-auto" />
-              <h4 className="text-sm font-bold text-white">Bugün Dinlenme Günün</h4>
+              <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
+                <Coffee className="w-8 h-8 text-amber-300" />
+              </div>
+              <h4 className="text-sm font-bold text-white pt-1">Bugün Dinlenme Günün</h4>
               <p className="text-xs text-slate-400 max-w-xs mx-auto">
                 Zihnini dinlendirmek de çalışmanın parçası. İstersen diğer günlere tıklayıp ön hazırlık yapabilirsin.
               </p>
@@ -318,10 +402,10 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
                   key={task.id}
                   type="button"
                   onClick={() => toggleTask(selectedDay.dayId, task.id)}
-                  className={`w-full text-left p-4 rounded-2xl border flex items-start justify-between gap-3 transition ${
+                  className={`w-full text-left p-4 rounded-2xl border-2 border-b-[4px] flex items-start justify-between gap-3 transition active:translate-y-0.5 ${
                     task.completed
-                      ? 'bg-emerald-950/30 border-emerald-500/40'
-                      : 'bg-slate-900/90 border-slate-800 hover:border-indigo-500/50'
+                      ? 'bg-emerald-950/30 border-emerald-500/40 border-b-emerald-700/60'
+                      : 'bg-slate-900/90 border-slate-800 border-b-slate-950 hover:border-indigo-500/50'
                   }`}
                 >
                   <div className="flex items-start gap-3">
@@ -336,7 +420,7 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
                           {task.subject}
                         </span>
                         {task.isPriority && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-300">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300">
                             Öncelikli
                           </span>
                         )}
@@ -344,8 +428,9 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
                       <p className="text-xs text-slate-400 mt-1">{task.topicTitle}</p>
                     </div>
                   </div>
+
                   <div className="flex flex-col items-end gap-1.5 shrink-0">
-                    <span className="text-xs font-bold text-indigo-300 bg-indigo-500/15 border border-indigo-500/30 px-2.5 py-1 rounded-lg">
+                    <span className="text-xs font-bold text-indigo-200 bg-indigo-500/15 border border-indigo-400/30 px-2.5 py-1 rounded-xl">
                       {task.hours} sa
                     </span>
                     {!task.completed && (
@@ -353,8 +438,9 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
                         role="button"
                         tabIndex={0}
                         onClick={(e) => swapTaskTopic(e, selectedDay.dayId, task.id, task.subject)}
-                        className="text-[10px] font-semibold text-slate-400 hover:text-amber-300 underline underline-offset-2"
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400 hover:text-amber-300"
                       >
+                        <RefreshCw className="w-3 h-3" />
                         Değiştir
                       </span>
                     )}
@@ -365,7 +451,7 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
           )}
 
           {!selectedDay.isOffDay && selectedDay.tasks.length > 0 && selectedDay.tasks.every((t) => t.completed) && (
-            <div className="flex items-center justify-center gap-2 text-xs font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3">
+            <div className="flex items-center justify-center gap-2 text-xs font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-3">
               <Trophy className="w-4 h-4 text-amber-300" />
               <span>Bu günün tüm görevleri tamamlandı!</span>
             </div>
