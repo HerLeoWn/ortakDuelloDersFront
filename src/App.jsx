@@ -86,7 +86,27 @@ export default function App() {
     });
 
     fetchFriendsData(currentUser.id);
-    return () => {
+    const handleSyncTopicFromJourney = (topicId, nextStatus) => {
+    setCurrentUser((prev) => {
+      if (!prev || !Array.isArray(prev.roadmap)) return prev;
+      const nextRoadmap = prev.roadmap.map((course) => ({
+        ...course,
+        topics: (course.topics || []).map((t) =>
+          t.id === topicId ? { ...t, status: nextStatus } : t
+        )
+      }));
+      const updated = { ...prev, roadmap: nextRoadmap };
+      if (typeof apiRequest === 'function' && prev.id) {
+        apiRequest(`/api/users/${prev.id}/roadmap`, {
+          method: 'PUT',
+          body: JSON.stringify({ roadmap: nextRoadmap })
+        }).catch(() => {});
+      }
+      return updated;
+    });
+  };
+
+  return () => {
       socket.off('online_users_update');
       socket.off('receive_arena_invite');
       socket.off('rejoin_active_room');
@@ -224,7 +244,7 @@ export default function App() {
           {activeTab === 'focus' && <FocusRoom currentUser={currentUser} friends={friends} onNotify={showToast} soundEnabled={soundOn} onToggleSound={toggleSound} />}
           {activeTab === 'mock_exams' && <MockExamsView currentUser={currentUser} onNotify={showToast} />}
           {activeTab === 'analytics' && <NetAnalyticsView currentUser={currentUser} />}
-          {activeTab === 'journey' && <StudyJourneyView currentUser={currentUser} onNotify={showToast} />}
+          {activeTab === 'journey' && <StudyJourneyView currentUser={currentUser} onNotify={showToast} onSyncTopicStatus={handleSyncTopicFromJourney} />}
           {activeTab === 'roadmap' && <RoadmapView exam={currentUser.exam} track={currentUser.track} roadmap={currentUser.roadmap || []} onToggleTopic={handleToggleTopic} onAddTopic={handleAddTopic} onDeleteTopic={handleDeleteTopic} onChangeExam={() => setFlowStep('onboarding')} />}
           {activeTab === 'notes' && <NotesView userId={currentUser.id} />}
           {activeTab === 'friends' && <FriendManager currentUser={currentUser} friends={friends} incomingRequests={incomingRequests} outgoingRequests={outgoingRequests} onlineUserIds={onlineUserIds} onRefreshFriends={() => fetchFriendsData(currentUser.id)} onNotify={showToast} />}

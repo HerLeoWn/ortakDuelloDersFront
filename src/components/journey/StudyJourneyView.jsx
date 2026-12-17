@@ -21,7 +21,7 @@ const BADGE_RULES = [
 
 const ZIGZAG_OFFSETS = ['ml-0', 'ml-12', 'ml-24', 'ml-12', 'ml-0', '-ml-12', 'ml-0'];
 
-export default function StudyJourneyView({ currentUser, onNotify }) {
+export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicStatus }) {
   const userId = currentUser?.id;
   const [journey, setJourney] = useState(() => loadJourneyState(userId));
   const [editing, setEditing] = useState(false);
@@ -58,6 +58,37 @@ export default function StudyJourneyView({ currentUser, onNotify }) {
     ).length;
   }, [journey]);
 
+  const swapTaskTopic = (e, dayId, taskId, currentSubject) => {
+    e.stopPropagation();
+    if (!journey) return;
+    const candidates = [];
+    for (const c of currentUser?.roadmap || []) {
+      for (const t of c.topics || []) {
+        if (t.status !== 'done' && c.subject !== currentSubject) {
+          candidates.push({ topicId: t.id, topicTitle: t.title, subject: c.subject, category: c.category || '' });
+        }
+      }
+    }
+    if (candidates.length === 0) {
+      onNotify?.('Değiştirilecek başka bekleyen konu kalmadı.');
+      return;
+    }
+    const pick = candidates[Math.floor(Math.random() * candidates.length)];
+    const nextWeekPlan = journey.weekPlan.map((day) => {
+      if (day.dayId !== dayId) return day;
+      return {
+        ...day,
+        tasks: day.tasks.map((t) =>
+          t.id === taskId
+            ? { ...t, subject: pick.subject, category: pick.category, topicId: pick.topicId, topicTitle: pick.topicTitle, completed: false }
+            : t
+        )
+      };
+    });
+    persist({ ...journey, weekPlan: nextWeekPlan });
+    onNotify?.(`Görev "${pick.subject}" olarak değiştirildi.`);
+  };
+
   const toggleTask = (dayId, taskId) => {
     if (!journey) return;
     let justFinishedDay = null;
@@ -65,9 +96,12 @@ export default function StudyJourneyView({ currentUser, onNotify }) {
     const nextWeekPlan = journey.weekPlan.map((day) => {
       if (day.dayId !== dayId) return day;
       const wasAllDone = day.tasks.length > 0 && day.tasks.every((t) => t.completed);
-      const nextTasks = day.tasks.map((t) =>
-        t.id === taskId ? { ...t, completed: !t.completed } : t
-      );
+      const nextTasks = day.tasks.map((t) => {
+        if (t.id !== taskId) return t;
+        const nextDone = !t.completed;
+        if (t.topicId) onSyncTopicStatus?.(t.topicId, nextDone ? 'done' : 'todo');
+        return { ...t, completed: nextDone };
+      });
       const nowAllDone = nextTasks.length > 0 && nextTasks.every((t) => t.completed);
       if (!wasAllDone && nowAllDone) justFinishedDay = day;
       return { ...day, tasks: nextTasks };
@@ -310,9 +344,21 @@ export default function StudyJourneyView({ currentUser, onNotify }) {
                       <p className="text-xs text-slate-400 mt-1">{task.topicTitle}</p>
                     </div>
                   </div>
-                  <span className="text-xs font-bold text-indigo-300 bg-indigo-500/15 border border-indigo-500/30 px-2.5 py-1 rounded-lg shrink-0">
-                    {task.hours} sa
-                  </span>
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    <span className="text-xs font-bold text-indigo-300 bg-indigo-500/15 border border-indigo-500/30 px-2.5 py-1 rounded-lg">
+                      {task.hours} sa
+                    </span>
+                    {!task.completed && (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => swapTaskTopic(e, selectedDay.dayId, task.id, task.subject)}
+                        className="text-[10px] font-semibold text-slate-400 hover:text-amber-300 underline underline-offset-2"
+                      >
+                        Değiştir
+                      </span>
+                    )}
+                  </div>
                 </button>
               ))}
             </div>

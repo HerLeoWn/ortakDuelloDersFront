@@ -92,7 +92,7 @@ export function generateWeeklyStudyPlan({
   });
 
   // Günlük slot sayısı: <=2 saat -> 1 ders, <=4 saat -> 2 ders, >4 saat -> 3 ders
-  const slotsPerDay = dailyHours <= 2 ? 1 : dailyHours <= 4 ? 2 : 3;
+  const slotsPerDay = dailyHours <= 1 ? 1 : dailyHours < 4 ? 2 : 3;
   const cursorBySubject = {};
   subjectKeys.forEach((s) => { cursorBySubject[s] = 0; });
 
@@ -128,9 +128,10 @@ export function generateWeeklyStudyPlan({
       const cur = cursorBySubject[sub] || 0;
       const topic = list.length > 0 ? list[cur % list.length] : null;
       cursorBySubject[sub] = cur + 1;
+      const halfStep = Math.round((dailyHours / picked.length) * 2) / 2;
       const hours = i === picked.length - 1
-        ? Number((dailyHours - baseHour * (picked.length - 1)).toFixed(1))
-        : baseHour;
+        ? Math.max(0.5, Number((dailyHours - halfStep * (picked.length - 1)).toFixed(1)))
+        : Math.max(0.5, halfStep);
 
       return {
         id: `d${day.id}-t${i}-${topic?.topicId || sub}`,
