@@ -8,13 +8,14 @@ import FriendManager from './components/FriendManager';
 import NotesView from './components/NotesView';
 import FocusRoom from './components/FocusRoom';
 import MockExamsView from './components/MockExamsView';
+import NetAnalyticsView from './components/NetAnalyticsView';
 import CoStudyArena from './components/arena/CoStudyArena';
 import { FUNNY_TITLES } from './data/roadmaps';
 import { isSoundEnabled, setSoundEnabled, playNotifyChime } from './utils/sound';
 import {
   BookOpen, Swords, UserCircle, Users, Flame, LogOut, BellRing,
   BookmarkCheck, PanelLeftClose, PanelLeftOpen, Sparkles, X,
-  Timer, FileBarChart2, Volume2, VolumeX
+  Timer, FileBarChart2, Volume2, VolumeX, BarChart3
 } from 'lucide-react';
 
 export default function App() {
@@ -137,6 +138,7 @@ export default function App() {
     { id: 'arena', label: 'Ortak Ders & Düello', shortLabel: 'Düello', Icon: Swords, badge: !!incomingInvite },
     { id: 'focus', label: 'Odaklanma (Pomodoro)', shortLabel: 'Odak', Icon: Timer },
     { id: 'mock_exams', label: 'Denemeler & Netler', shortLabel: 'Deneme', Icon: FileBarChart2 },
+    { id: 'analytics', label: 'Net Analizi', shortLabel: 'Grafik', Icon: BarChart3 },
     { id: 'roadmap', label: 'Kişisel Roadmap', shortLabel: 'Roadmap', Icon: BookOpen },
     { id: 'notes', label: 'Notlarım', shortLabel: 'Notlarım', Icon: BookmarkCheck },
     { id: 'friends', label: 'Arkadaşlarım', shortLabel: 'Arkadaşlar', Icon: Users, badge: incomingRequests.length > 0 },
@@ -219,6 +221,7 @@ export default function App() {
           {activeTab === 'arena' && <CoStudyArena currentUser={currentUser} friends={friends} onlineUserIds={onlineUserIds} incomingInvite={incomingInvite} recoveredRoom={recoveredRoom} onClearRecoveredRoom={() => setRecoveredRoom(null)} onClearInvite={() => setIncomingInvite(null)} onNavigateFriends={() => setActiveTab('friends')} onNotify={showToast} />}
           {activeTab === 'focus' && <FocusRoom currentUser={currentUser} friends={friends} onNotify={showToast} soundEnabled={soundOn} onToggleSound={toggleSound} />}
           {activeTab === 'mock_exams' && <MockExamsView currentUser={currentUser} onNotify={showToast} />}
+          {activeTab === 'analytics' && <NetAnalyticsView currentUser={currentUser} />}
           {activeTab === 'roadmap' && <RoadmapView exam={currentUser.exam} track={currentUser.track} roadmap={currentUser.roadmap || []} onToggleTopic={handleToggleTopic} onAddTopic={handleAddTopic} onDeleteTopic={handleDeleteTopic} onChangeExam={() => setFlowStep('onboarding')} />}
           {activeTab === 'notes' && <NotesView userId={currentUser.id} />}
           {activeTab === 'friends' && <FriendManager currentUser={currentUser} friends={friends} incomingRequests={incomingRequests} outgoingRequests={outgoingRequests} onlineUserIds={onlineUserIds} onRefreshFriends={() => fetchFriendsData(currentUser.id)} onNotify={showToast} />}
