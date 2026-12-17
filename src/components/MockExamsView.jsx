@@ -22,6 +22,20 @@ function getPresetSubjects(exam = 'KPSS', track = '') {
   return ['Türkçe', 'Matematik', 'Tarih', 'Coğrafya'];
 }
 
+function renderFormattedText(text) {
+  const str = String(text || '');
+  const parts = str.split(/(<u>.*?<\/u>|\*\*.*?\*\*)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith('<u>') && part.endsWith('</u>')) {
+      return <u key={i} className="underline decoration-indigo-400 decoration-2 underline-offset-4 text-white font-semibold">{part.slice(3, -4)}</u>;
+    }
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={i} className="font-bold text-white">{part.slice(2, -2)}</strong>;
+    }
+    return part;
+  });
+}
+
 export default function MockExamsView({ currentUser, onNotify }) {
   const subjectOptions = useMemo(() => {
     const set = new Set(getPresetSubjects(currentUser?.exam, currentUser?.track));
@@ -186,7 +200,7 @@ export default function MockExamsView({ currentUser, onNotify }) {
               <div className="text-[11px] font-semibold text-indigo-400">
                 Soru {idx + 1} • {q.subject} {q.topic ? `(${q.topic})` : ''}
               </div>
-              <p className="text-sm text-slate-100 leading-relaxed whitespace-pre-line">{q.text}</p>
+              <p className="text-sm text-slate-100 leading-relaxed whitespace-pre-line">{renderFormattedText(q.text)}</p>
               <div className="space-y-2">
                 {(q.options || []).map((opt, optIdx) => (
                   <button
@@ -251,7 +265,7 @@ export default function MockExamsView({ currentUser, onNotify }) {
                     </button>
                   )}
                 </div>
-                <p className="text-xs text-slate-200">{q.text}</p>
+                <p className="text-xs text-slate-200">{renderFormattedText(q.text)}</p>
                 <div className="text-xs text-emerald-300">Doğru Cevap: <strong>{q.options[q.correctIndex]}</strong></div>
                 {explanations[idx] && (
                   <div className="text-xs text-slate-200 bg-slate-950/70 border border-indigo-500/30 p-3 rounded-xl leading-relaxed">
