@@ -3,6 +3,7 @@ import { socket, apiUpload, apiRequest } from '../../services/socket';
 import CoinTossModal from './CoinTossModal';
 import DrawingCanvas from './DrawingCanvas';
 import TopicSelector from '../ui/TopicSelector';
+import OcrPreviewModal from './OcrPreviewModal';
 import {
   Plus, UploadCloud, Sparkles, CheckCircle2, XCircle, Lock, ArrowRight,
   Paintbrush, Send, ScanText, Rocket, Loader2, Bot, BookOpen,
@@ -45,6 +46,7 @@ export default function CoStudyArena({
   const [isScanning, setIsScanning] = useState(false);
   const [myQueuedQuestions, setMyQueuedQuestions] = useState([]);
   const [myQuestionsSubmitted, setMyQuestionsSubmitted] = useState(false);
+  const [showOcrPreview, setShowOcrPreview] = useState(false);
 
   const [mergedQuestions, setMergedQuestions] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -439,9 +441,10 @@ export default function CoStudyArena({
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between text-xs text-emerald-400 bg-emerald-500/10 px-3 py-2 rounded-xl">
                         <span className="flex items-center gap-2"><ScanText className="w-4 h-4" />{myQueuedQuestions.length} soru toplandı</span>
-                        <button type="button" onClick={() => setMyQueuedQuestions([])} className="text-[11px] text-rose-400 hover:underline">Temizle</button>
+                        <div className="flex items-center gap-3"><button type="button" onClick={() => setShowOcrPreview(true)} className="text-[11px] text-indigo-300 hover:underline">Düzenle / Kontrol Et</button><button type="button" onClick={() => setMyQueuedQuestions([])} className="text-[11px] text-rose-400 hover:underline">Temizle</button></div>
                       </div>
                       <button type="button" onClick={handleSubmitQueuedQuestions} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-3 rounded-xl transition">Soruları Onayla ve Havuza Gönder ({myQueuedQuestions.length})</button>
+                      {showOcrPreview && <OcrPreviewModal questions={myQueuedQuestions} onChange={setMyQueuedQuestions} onClose={() => setShowOcrPreview(false)} />}
                     </div>
                   )}
                 </>
