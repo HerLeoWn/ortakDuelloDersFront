@@ -25,6 +25,27 @@ export default function App() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [soundOn, setSoundOn] = useState(isSoundEnabled());
   const [currentUser, setCurrentUser] = useState(null);
+
+  const handleSyncTopicFromJourney = (topicId, nextStatus) => {
+    setCurrentUser((prev) => {
+      if (!prev || !Array.isArray(prev.roadmap)) return prev;
+      const nextRoadmap = prev.roadmap.map((course) => ({
+        ...course,
+        topics: (course.topics || []).map((t) =>
+          t.id === topicId ? { ...t, status: nextStatus } : t
+        )
+      }));
+      const updated = { ...prev, roadmap: nextRoadmap };
+      if (typeof apiRequest === 'function' && prev.id) {
+        apiRequest(`/api/users/${prev.id}/roadmap`, {
+          method: 'PUT',
+          body: JSON.stringify({ roadmap: nextRoadmap })
+        }).catch(() => {});
+      }
+      return updated;
+    });
+  };
+
   const [friends, setFriends] = useState([]);
   const [incomingRequests, setIncomingRequests] = useState([]);
   const [outgoingRequests, setOutgoingRequests] = useState([]);
@@ -86,26 +107,6 @@ export default function App() {
     });
 
     fetchFriendsData(currentUser.id);
-    const handleSyncTopicFromJourney = (topicId, nextStatus) => {
-    setCurrentUser((prev) => {
-      if (!prev || !Array.isArray(prev.roadmap)) return prev;
-      const nextRoadmap = prev.roadmap.map((course) => ({
-        ...course,
-        topics: (course.topics || []).map((t) =>
-          t.id === topicId ? { ...t, status: nextStatus } : t
-        )
-      }));
-      const updated = { ...prev, roadmap: nextRoadmap };
-      if (typeof apiRequest === 'function' && prev.id) {
-        apiRequest(`/api/users/${prev.id}/roadmap`, {
-          method: 'PUT',
-          body: JSON.stringify({ roadmap: nextRoadmap })
-        }).catch(() => {});
-      }
-      return updated;
-    });
-  };
-
   return () => {
       socket.off('online_users_update');
       socket.off('receive_arena_invite');
