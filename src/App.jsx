@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { socket, apiRequest } from './services/socket';
 import AuthScreen from './components/AuthScreen';
 import ExamOnboarding from './components/ExamOnboarding';
@@ -10,7 +10,7 @@ import CoStudyArena from './components/arena/CoStudyArena';
 import { FUNNY_TITLES } from './data/roadmaps';
 import {
   BookOpen, Swords, UserCircle, Users, Flame, LogOut,
-  BellRing, BookmarkCheck, PanelLeftClose, PanelLeftOpen
+  BellRing, BookmarkCheck, PanelLeftClose, PanelLeftOpen, Sparkles, X
 } from 'lucide-react';
 
 export default function App() {
@@ -19,16 +19,35 @@ export default function App() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [currentUser, setCurrentUser] = useState(null);
   const [friends, setFriends] = useState([]);
+  const [incomingRequests, setIncomingRequests] = useState([]);
+  const [outgoingRequests, setOutgoingRequests] = useState([]);
   const [onlineUserIds, setOnlineUserIds] = useState([]);
   const [incomingInvite, setIncomingInvite] = useState(null);
   const [recoveredRoom, setRecoveredRoom] = useState(null);
+  const [toast, setToast] = useState(null);
+
+  const showToast = useCallback((message) => {
+    setToast(message);
+    setTimeout(() => setToast(null), 4000);
+  }, []);
+
+  const fetchFriendsData = useCallback((uid) => {
+    if (!uid) return;
+    apiRequest(`/api/friends/${uid}`)
+      .then((res) => {
+        setFriends(res.friends || []);
+        setIncomingRequests(res.incomingRequests || []);
+        setOutgoingRequests(res.outgoingRequests || []);
+      })
+      .catch(console.error);
+  }, []);
 
   useEffect(() => {
     const savedUser = localStorage.getItem('bc_user');
     if (savedUser) {
       const parsed = JSON.parse(savedUser);
       setCurrentUser(parsed);
-      setFlowStep(parsed.roadmap && parsed.roadmap.length > 0 ? 'app' : 'onboarding');
+      setFlowStep(parsed.roadmap?.length > 0 ? 'app' : 'onboarding');
     }
   }, []);
 
@@ -44,18 +63,26 @@ export default function App() {
       setRecoveredRoom(room);
       setActiveTab('arena');
     });
+    socket.on('friend_request_received', ({ fromUser }) => {
+      showToast(`${fromUser.name} sana arkadaşlık isteği gönderdi.`);
+      fetchFriendsData(currentUser.id);
+    });
+    socket.on('friend_request_accepted', ({ friend }) => {
+      showToast(`${friend.name} arkadaşlık isteğini kabul etti.`);
+      fetchFriendsData(currentUser.id);
+    });
 
-    apiRequest(`/api/friends/${currentUser.id}`)
-      .then((res) => setFriends(res.friends || []))
-      .catch(console.error);
+    fetchFriendsData(currentUser.id);
 
     return () => {
       socket.off('online_users_update');
       socket.off('receive_arena_invite');
       socket.off('rejoin_active_room');
+      socket.off('friend_request_received');
+      socket.off('friend_request_accepted');
       socket.disconnect();
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, fetchFriendsData, showToast]);
 
   const syncProfileToDB = async (updatedFields) => {
     const merged = { ...currentUser, ...updatedFields };
@@ -63,12 +90,9 @@ export default function App() {
     localStorage.setItem('bc_user', JSON.stringify(merged));
     try {
       await apiRequest(`/api/auth/profile/${currentUser.id}`, {
-        method: 'PUT',
-        body: JSON.stringify(updatedFields)
+        method: 'PUT', body: JSON.stringify(updatedFields)
       });
-    } catch (err) {
-      console.error(err);
-    }
+    } catch (err) { console.error(err); }
   };
 
   const handleLogout = () => {
@@ -81,51 +105,38 @@ export default function App() {
 
   if (flowStep === 'auth' || !currentUser) {
     return (
-      <AuthScreen
-        onAuthSuccess={({ user, isNewUser }) => {
-          setCurrentUser(user);
-          setFlowStep(isNewUser || !user.roadmap?.length ? 'onboarding' : 'app');
-        }}
-      />
+      <AuthScreen onAuthSuccess={({ user, isNewUser }) => {
+        setCurrentUser(user);
+        setFlowStep(isNewUser || !user.roadmap?.length ? 'onboarding' : 'app');
+      }} />
     );
   }
 
   if (flowStep === 'onboarding') {
     return (
-      <ExamOnboarding
-        userName={currentUser.name}
-        onComplete={async ({ exam, track, roadmap }) => {
-          await syncProfileToDB({ exam, track, roadmap });
-          setFlowStep('app');
-          setActiveTab('roadmap');
-        }}
-      />
+      <ExamOnboarding userName={currentUser.name} onComplete={async ({ exam, track, roadmap }) => {
+        await syncProfileToDB({ exam, track, roadmap });
+        setFlowStep('app'); setActiveTab('roadmap');
+      }} />
     );
   }
 
-  const handleToggleTopic = async (courseId, topicId) => {
-    const updated = (currentUser.roadmap || []).map((c) =>
-      c.id !== courseId ? c : {
-        ...c,
-        topics: c.topics.map((t) =>
-          t.id !== topicId ? t : { ...t, status: t.status === 'todo' ? 'studying' : t.status === 'studying' ? 'done' : 'todo' }
-        )
-      }
-    );
+  const handleToggleTopic = async (cId, tId) => {
+    const updated = (currentUser.roadmap || []).map((c) => c.id !== cId ? c : {
+      ...c, topics: c.topics.map((t) => t.id !== tId ? t : { ...t, status: t.status === 'todo' ? 'studying' : t.status === 'studying' ? 'done' : 'todo' })
+    });
     await syncProfileToDB({ roadmap: updated });
   };
-
-  const handleAddTopic = async (courseId, newTitle) => {
-    const updated = (currentUser.roadmap || []).map((c) =>
-      c.id !== courseId ? c : { ...c, topics: [...c.topics, { id: `custom-${Date.now()}`, title: newTitle, status: 'todo' }] }
-    );
+  const handleAddTopic = async (cId, title) => {
+    const updated = (currentUser.roadmap || []).map((c) => c.id !== cId ? c : {
+      ...c, topics: [...c.topics, { id: `custom-${Date.now()}`, title, status: 'todo' }]
+    });
     await syncProfileToDB({ roadmap: updated });
   };
-
-  const handleDeleteTopic = async (courseId, topicId) => {
-    const updated = (currentUser.roadmap || []).map((c) =>
-      c.id !== courseId ? c : { ...c, topics: c.topics.filter((t) => t.id !== topicId) }
-    );
+  const handleDeleteTopic = async (cId, tId) => {
+    const updated = (currentUser.roadmap || []).map((c) => c.id !== cId ? c : {
+      ...c, topics: c.topics.filter((t) => t.id !== tId)
+    });
     await syncProfileToDB({ roadmap: updated });
   };
 
@@ -134,12 +145,20 @@ export default function App() {
     { id: 'arena', label: 'Ortak Ders & Düello', shortLabel: 'Düello', Icon: Swords, badge: !!incomingInvite },
     { id: 'roadmap', label: 'Kişisel Roadmap', shortLabel: 'Roadmap', Icon: BookOpen },
     { id: 'notes', label: 'Notlarım', shortLabel: 'Notlarım', Icon: BookmarkCheck },
-    { id: 'friends', label: 'Arkadaşlarım', shortLabel: 'Arkadaşlar', Icon: Users },
+    { id: 'friends', label: 'Arkadaşlarım', shortLabel: 'Arkadaşlar', Icon: Users, badge: incomingRequests.length > 0 },
     { id: 'profile', label: 'Profilim & Modum', shortLabel: 'Profil', Icon: UserCircle },
   ];
 
   return (
     <div className="min-h-screen bg-[#0f1115] text-slate-200 flex flex-col md:flex-row">
+      {toast && (
+        <div className="fixed top-5 right-5 z-50 bg-[#161920] border border-indigo-500/60 text-slate-100 px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2.5 text-xs font-medium">
+          <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+          <span>{toast}</span>
+          <button onClick={() => setToast(null)} className="text-slate-500 hover:text-white ml-1"><X className="w-3.5 h-3.5" /></button>
+        </div>
+      )}
+
       <aside className={`hidden md:flex md:flex-col bg-[#161920] border-r border-slate-800/80 transition-all duration-300 justify-between ${isSidebarOpen ? 'md:w-64 p-5' : 'md:w-20 p-3 items-center'}`}>
         <div className="w-full">
           <div className={`flex items-center mb-8 ${isSidebarOpen ? 'justify-between px-2' : 'justify-center'}`}>
@@ -202,19 +221,25 @@ export default function App() {
         <div className="flex-1 p-4 md:p-8">
           {activeTab === 'arena' && (
             <CoStudyArena
-              currentUser={currentUser}
-              friends={friends}
-              onlineUserIds={onlineUserIds}
-              incomingInvite={incomingInvite}
-              recoveredRoom={recoveredRoom}
+              currentUser={currentUser} friends={friends} onlineUserIds={onlineUserIds}
+              incomingInvite={incomingInvite} recoveredRoom={recoveredRoom}
               onClearRecoveredRoom={() => setRecoveredRoom(null)}
               onClearInvite={() => setIncomingInvite(null)}
               onNavigateFriends={() => setActiveTab('friends')}
+              onNotify={showToast}
             />
           )}
           {activeTab === 'roadmap' && <RoadmapView exam={currentUser.exam} track={currentUser.track} roadmap={currentUser.roadmap || []} onToggleTopic={handleToggleTopic} onAddTopic={handleAddTopic} onDeleteTopic={handleDeleteTopic} onChangeExam={() => setFlowStep('onboarding')} />}
           {activeTab === 'notes' && <NotesView userId={currentUser.id} />}
-          {activeTab === 'friends' && <FriendManager currentUser={currentUser} friends={friends} onlineUserIds={onlineUserIds} onFriendAdded={(f) => setFriends((p) => [...p, f])} />}
+          {activeTab === 'friends' && (
+            <FriendManager
+              currentUser={currentUser} friends={friends}
+              incomingRequests={incomingRequests} outgoingRequests={outgoingRequests}
+              onlineUserIds={onlineUserIds}
+              onRefreshFriends={() => fetchFriendsData(currentUser.id)}
+              onNotify={showToast}
+            />
+          )}
           {activeTab === 'profile' && <UserProfile userId={currentUser.id} profile={{ name: currentUser.name, exam: currentUser.exam, track: currentUser.track, avatarUrl: currentUser.avatar_url, funnyTitle: activeTitle, motto: currentUser.motto }} onUpdateProfile={(u) => syncProfileToDB({ avatar_url: u.avatarUrl, funny_title: u.funnyTitle, motto: u.motto })} />}
         </div>
       </main>
