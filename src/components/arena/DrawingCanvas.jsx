@@ -1,313 +1,188 @@
-/**
- * DOSYA: src/components/arena/DrawingCanvas.jsx
- * AMAÇ: Soru altında açılan interaktif çizim tahtasıdır. Yapılan her çizim, kutu ve metin
- *       Socket.io üzerinden karşı tarafın ekranındaki tuvale canlı olarak yansır.
- */
-
 import React, { useRef, useState, useEffect } from 'react';
 import { socket } from '../../services/socket';
-import { PenTool, Paintbrush, Square, Type, Eraser, Trash2, Check, X } from 'lucide-react';
+import { Trash2, Paintbrush, Eye, EyeOff, Eraser } from 'lucide-react';
 
-export default function DrawingCanvas({ roomId }) {
+const COLORS = ['#6366f1', '#f43f5e', '#10b981', '#f59e0b', '#e2e8f0'];
+
+export default function DrawingCanvas({ roomId, questionText = '', questionImage = '' }) {
   const canvasRef = useRef(null);
-  const textInputRef = useRef(null);
-
-  const [tool, setTool] = useState('pen');
-  const [brushColor, setBrushColor] = useState('#34d399');
   const [isDrawing, setIsDrawing] = useState(false);
-  const [lastPos, setLastPos] = useState({ x: 0, y: 0 });
-  const [startPos, setStartPos] = useState({ x: 0, y: 0 });
-  const [snapshot, setSnapshot] = useState(null);
-  const [textBox, setTextBox] = useState({ visible: false, x: 0, y: 0, value: '' });
+  const [color, setColor] = useState('#f59e0b');
+  const [lineWidth, setLineWidth] = useState(3);
+  const [isEraser, setIsEraser] = useState(false);
+  const [showOverlay, setShowOverlay] = useState(true);
+  const lastPosRef = useRef({ x: 0, y: 0 });
 
-  const drawGridBackground = (ctx, width, height) => {
-    ctx.fillStyle = '#0f1115';
-    ctx.fillRect(0, 0, width, height);
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 1;
-    for (let x = 0; x < width; x += 28) {
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
+  const drawSegment = (x0, y0, x1, y1, strokeColor, width, erase) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = width;
+    if (erase) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.strokeStyle = 'rgba(0,0,0,1)';
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = strokeColor;
     }
-    for (let y = 0; y < height; y += 28) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
-    }
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    ctx.restore();
   };
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    canvas.width = canvas.offsetWidth;
-    canvas.height = 300;
-    drawGridBackground(canvas.getContext('2d'), canvas.width, canvas.height);
-
-    // Karşı taraftan gelen çizimleri canlı çiz
-    const handleRemoteDraw = (data) => {
-      const ctx = canvas.getContext('2d');
-      if (data.type === 'stroke') {
-        ctx.save();
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.globalAlpha = data.alpha || 1;
-        ctx.lineWidth = data.lineWidth || 3;
-        ctx.strokeStyle = data.color;
-        ctx.beginPath();
-        ctx.moveTo(data.from.x, data.from.y);
-        ctx.lineTo(data.to.x, data.to.y);
-        ctx.stroke();
-        ctx.restore();
-      } else if (data.type === 'rect') {
-        ctx.save();
-        ctx.strokeStyle = data.color;
-        ctx.lineWidth = 2.5;
-        ctx.strokeRect(data.x, data.y, data.w, data.h);
-        ctx.restore();
-      } else if (data.type === 'text') {
-        ctx.save();
-        ctx.font = '600 15px Inter, system-ui, sans-serif';
-        ctx.fillStyle = data.color;
-        ctx.fillText(data.text, data.x, data.y);
-        ctx.restore();
-      }
+    const onDrawSync = (d) => drawSegment(d.x0, d.y0, d.x1, d.y1, d.color, d.width, d.erase);
+    const onClearSync = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
     };
 
-    const handleRemoteClear = () => {
-      drawGridBackground(canvas.getContext('2d'), canvas.width, canvas.height);
-    };
-
-    socket.on('canvas_draw_sync', handleRemoteDraw);
-    socket.on('canvas_clear_sync', handleRemoteClear);
-
+    socket.on('canvas_draw_sync', onDrawSync);
+    socket.on('canvas_clear_sync', onClearSync);
     return () => {
-      socket.off('canvas_draw_sync', handleRemoteDraw);
-      socket.off('canvas_clear_sync', handleRemoteClear);
+      socket.off('canvas_draw_sync', onDrawSync);
+      socket.off('canvas_clear_sync', onClearSync);
     };
   }, []);
 
-  useEffect(() => {
-    if (textBox.visible) {
-      setTimeout(() => textInputRef.current?.focus(), 10);
-    }
-  }, [textBox.visible]);
-
   const getCoords = (e) => {
-    const rect = canvasRef.current.getBoundingClientRect();
+    const canvas = canvasRef.current;
+    const rect = canvas.getBoundingClientRect();
     const clientX = e.touches ? e.touches[0].clientX : e.clientX;
     const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    return { x: clientX - rect.left, y: clientY - rect.top };
+    return {
+      x: ((clientX - rect.left) / rect.width) * canvas.width,
+      y: ((clientY - rect.top) / rect.height) * canvas.height
+    };
   };
 
-  const commitTextToCanvas = () => {
-    if (textBox.value.trim() && canvasRef.current) {
-      const ctx = canvasRef.current.getContext('2d');
-      const text = textBox.value.trim();
-      const drawY = textBox.y + 14;
-      ctx.font = '600 15px Inter, system-ui, sans-serif';
-      ctx.fillStyle = brushColor;
-      ctx.fillText(text, textBox.x, drawY);
-
-      if (roomId) {
-        socket.emit('canvas_draw_event', {
-          roomId,
-          drawData: { type: 'text', text, x: textBox.x, y: drawY, color: brushColor }
-        });
-      }
-    }
-    setTextBox({ visible: false, x: 0, y: 0, value: '' });
-  };
-
-  const handleDown = (e) => {
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
-    const pos = getCoords(e);
-
-    if (tool === 'text') {
-      if (textBox.visible && textBox.value.trim()) commitTextToCanvas();
-      const safeX = Math.min(pos.x, canvas.width - 210);
-      const safeY = Math.min(pos.y, canvas.height - 44);
-      setTextBox({ visible: true, x: Math.max(8, safeX), y: Math.max(8, safeY), value: '' });
-      return;
-    }
-
+  const handleStart = (e) => {
     setIsDrawing(true);
-    setStartPos(pos);
-    setLastPos(pos);
-    setSnapshot(ctx.getImageData(0, 0, canvas.width, canvas.height));
+    lastPosRef.current = getCoords(e);
   };
 
   const handleMove = (e) => {
     if (!isDrawing) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
     const pos = getCoords(e);
-
-    if (tool === 'pen' || tool === 'highlighter' || tool === 'eraser') {
-      const alpha = tool === 'highlighter' ? 0.35 : 1;
-      const lineWidth = tool === 'eraser' ? 22 : tool === 'highlighter' ? 16 : 3;
-      const color = tool === 'eraser' ? '#0f1115' : brushColor;
-
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.globalAlpha = alpha;
-      ctx.lineWidth = lineWidth;
-      ctx.strokeStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(lastPos.x, lastPos.y);
-      ctx.lineTo(pos.x, pos.y);
-      ctx.stroke();
-      ctx.restore();
-
-      if (roomId) {
-        socket.emit('canvas_draw_event', {
-          roomId,
-          drawData: { type: 'stroke', from: lastPos, to: pos, color, lineWidth, alpha }
-        });
-      }
-      setLastPos(pos);
-    } else if (tool === 'rect' && snapshot) {
-      ctx.putImageData(snapshot, 0, 0);
-      ctx.strokeStyle = brushColor;
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(startPos.x, startPos.y, pos.x - startPos.x, pos.y - startPos.y);
-    }
+    const prev = lastPosRef.current;
+    const w = isEraser ? 18 : lineWidth;
+    drawSegment(prev.x, prev.y, pos.x, pos.y, color, w, isEraser);
+    socket.emit('canvas_draw_event', {
+      roomId,
+      drawData: { x0: prev.x, y0: prev.y, x1: pos.x, y1: pos.y, color, width: w, erase: isEraser }
+    });
+    lastPosRef.current = pos;
   };
 
-  const handleUp = (e) => {
-    if (isDrawing && tool === 'rect' && roomId && canvasRef.current) {
-      const pos = e.changedTouches
-        ? {
-            x: e.changedTouches[0].clientX - canvasRef.current.getBoundingClientRect().left,
-            y: e.changedTouches[0].clientY - canvasRef.current.getBoundingClientRect().top
-          }
-        : getCoords(e);
-
-      socket.emit('canvas_draw_event', {
-        roomId,
-        drawData: {
-          type: 'rect',
-          x: startPos.x,
-          y: startPos.y,
-          w: pos.x - startPos.x,
-          h: pos.y - startPos.y,
-          color: brushColor
-        }
-      });
-    }
-    setIsDrawing(false);
-  };
+  const handleEnd = () => setIsDrawing(false);
 
   const handleClear = () => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    setTextBox({ visible: false, x: 0, y: 0, value: '' });
-    drawGridBackground(canvas.getContext('2d'), canvas.width, canvas.height);
-    if (roomId) socket.emit('canvas_clear_event', { roomId });
+    if (canvas) canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+    socket.emit('canvas_clear_event', { roomId });
   };
 
   return (
-    <div className="bg-[#161920] border border-amber-500/40 rounded-3xl p-4 md:p-5 space-y-3 shadow-2xl">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { id: 'pen', label: 'Kalem', Icon: PenTool },
-            { id: 'highlighter', label: 'Fosforlu', Icon: Paintbrush },
-            { id: 'rect', label: 'Kutu', Icon: Square },
-            { id: 'text', label: 'Metin', Icon: Type },
-            { id: 'eraser', label: 'Silgi', Icon: Eraser },
-          ].map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                if (textBox.visible) commitTextToCanvas();
-                setTool(id);
-              }}
-              className={`px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition ${
-                tool === id ? 'bg-indigo-600 text-white font-semibold' : 'bg-slate-900 text-slate-400 hover:text-white'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{label}</span>
-            </button>
-          ))}
+    <div className="bg-[#161920] border border-slate-800 rounded-3xl p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-xs font-semibold text-white">
+          <Paintbrush className="w-4 h-4 text-amber-400" />
+          <span>Canlı Çözüm Tuvali</span>
         </div>
 
-        <div className="flex items-center gap-2">
-          {['#34d399', '#fb7185', '#fbbf24', '#60a5fa', '#ffffff'].map((c) => (
+        <div className="flex flex-wrap items-center gap-2">
+          {COLORS.map((c) => (
             <button
               key={c}
               type="button"
-              onClick={() => setBrushColor(c)}
-              className={`w-6 h-6 rounded-full border-2 transition ${
-                brushColor === c ? 'border-white scale-110' : 'border-transparent'
+              onClick={() => { setColor(c); setIsEraser(false); }}
+              className={`w-5 h-5 rounded-full border-2 transition ${
+                !isEraser && color === c ? 'border-white scale-110' : 'border-transparent'
               }`}
               style={{ backgroundColor: c }}
             />
           ))}
+
+          <select
+            value={lineWidth}
+            onChange={(e) => setLineWidth(Number(e.target.value))}
+            className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white outline-none"
+          >
+            <option value={2}>İnce</option>
+            <option value={4}>Orta</option>
+            <option value={7}>Kalın</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => setIsEraser((v) => !v)}
+            className={`px-2.5 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 border ${
+              isEraser
+                ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                : 'bg-slate-900 border-slate-700 text-slate-300'
+            }`}
+          >
+            <Eraser className="w-3.5 h-3.5" /><span>Silgi</span>
+          </button>
+
+          {(questionText || questionImage) && (
+            <button
+              type="button"
+              onClick={() => setShowOverlay((v) => !v)}
+              className="px-2.5 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 bg-slate-900 border border-slate-700 text-indigo-300 hover:bg-slate-800"
+            >
+              {showOverlay ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+              <span>{showOverlay ? 'Soruyu Gizle' : 'Soruyu Göster'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleClear}
-            className="ml-2 p-2 rounded-xl bg-rose-500/15 text-rose-400 hover:bg-rose-500/25"
-            title="Tuvali Temizle"
+            className="px-2.5 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 bg-rose-500/15 border border-rose-500/30 text-rose-300 hover:bg-rose-500/25"
           >
-            <Trash2 className="w-4 h-4" />
+            <Trash2 className="w-3.5 h-3.5" /><span>Temizle</span>
           </button>
         </div>
       </div>
 
-      <div className="relative">
-        <canvas
-          ref={canvasRef}
-          onMouseDown={handleDown}
-          onMouseMove={handleMove}
-          onMouseUp={handleUp}
-          onMouseLeave={() => setIsDrawing(false)}
-          onTouchStart={handleDown}
-          onTouchMove={handleMove}
-          onTouchEnd={handleUp}
-          className={`w-full h-[300px] rounded-2xl border border-slate-800 touch-none ${
-            tool === 'text' ? 'cursor-text' : 'cursor-crosshair'
-          }`}
-        />
-
-        {textBox.visible && (
-          <div
-            style={{ left: `${textBox.x}px`, top: `${textBox.y}px` }}
-            className="absolute z-20 flex items-center gap-1 bg-[#161920]/95 backdrop-blur-md border border-indigo-500 rounded-xl p-1 shadow-2xl"
-          >
-            <input
-              ref={textInputRef}
-              type="text"
-              value={textBox.value}
-              onChange={(e) => setTextBox((prev) => ({ ...prev, value: e.target.value }))}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  commitTextToCanvas();
-                } else if (e.key === 'Escape') {
-                  setTextBox({ visible: false, x: 0, y: 0, value: '' });
-                }
-              }}
-              placeholder="Notunu yaz + Enter..."
-              style={{ color: brushColor }}
-              className="bg-slate-900/90 text-xs font-semibold px-2.5 py-1.5 rounded-lg outline-none w-44 placeholder:text-slate-500"
-            />
-            <button
-              type="button"
-              onClick={commitTextToCanvas}
-              className="p-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30"
-            >
-              <Check className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setTextBox({ visible: false, x: 0, y: 0, value: '' })}
-              className="p-1.5 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600/30"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+      {/* Şeffaf Çizim Katmanı + Altında Opsiyonel Soru / Görsel Katmanı */}
+      <div className="relative w-full h-72 md:h-80 rounded-2xl overflow-hidden bg-slate-950 border border-slate-800">
+        {showOverlay && (
+          <div className="absolute inset-0 p-4 overflow-hidden pointer-events-none select-none flex items-center justify-center">
+            {questionImage ? (
+              <img
+                src={questionImage}
+                alt="Soru arka planı"
+                className="max-w-full max-h-full object-contain opacity-35"
+              />
+            ) : (
+              <p className="text-xs md:text-sm text-slate-400/50 leading-relaxed whitespace-pre-line text-left w-full">
+                {questionText}
+              </p>
+            )}
           </div>
         )}
+
+        <canvas
+          ref={canvasRef}
+          width={900}
+          height={420}
+          onMouseDown={handleStart}
+          onMouseMove={handleMove}
+          onMouseUp={handleEnd}
+          onMouseLeave={handleEnd}
+          onTouchStart={handleStart}
+          onTouchMove={handleMove}
+          onTouchEnd={handleEnd}
+          className="relative z-10 w-full h-full cursor-crosshair touch-none"
+        />
       </div>
     </div>
   );

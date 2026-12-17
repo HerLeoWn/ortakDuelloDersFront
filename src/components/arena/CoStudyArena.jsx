@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { socket, apiUpload, apiRequest } from '../../services/socket';
 import CoinTossModal from './CoinTossModal';
 import DrawingCanvas from './DrawingCanvas';
+import QuestionTimerBar from './QuestionTimerBar';
 import TopicSelector from '../ui/TopicSelector';
 import OcrPreviewModal from './OcrPreviewModal';
 import {
@@ -548,6 +549,7 @@ export default function CoStudyArena({
         </div>
       </div>
 
+      <QuestionTimerBar questionKey={`${activeRound}-${currentIdx}`} isPaused={bothAnswered} />
       <div className={`border rounded-3xl p-6 md:p-8 transition-all duration-500 ${cardFeedbackStyle}`}>
         <p className="text-sm md:text-base text-slate-100 leading-relaxed whitespace-pre-line mb-6">{currentQuestion.text}</p>
         <div className="space-y-2.5">
@@ -632,7 +634,7 @@ export default function CoStudyArena({
         )}
         {!bothAnswered && <div className="mt-5 flex items-center justify-end gap-1.5 text-xs text-slate-500"><Lock className="w-3.5 h-3.5" /><span>İki kişi de soruyu bitirmeden sonraki soruya geçilemez</span></div>}
       </div>
-      {showCanvas && <DrawingCanvas roomId={roomId} />}
+      {showCanvas && <DrawingCanvas roomId={roomId} questionText={currentQuestion.text} questionImage={currentQuestion.imageUrl || ""} />}
     </div>
   );
 }
