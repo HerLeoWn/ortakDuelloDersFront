@@ -1,31 +1,66 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { apiRequest } from '../services/socket';
 import { playPomodoroAlarm } from '../utils/sound';
-import { FileBarChart2, Sparkles, Plus, Trash2, Clock, CheckCircle2, Loader2, ArrowLeft } from 'lucide-react';
+import { FileBarChart2, Sparkles, Plus, Trash2, Clock, Loader2, ArrowLeft, Bot } from 'lucide-react';
+
+function getPresetSubjects(exam = 'KPSS', track = '') {
+  const ex = String(exam).toUpperCase();
+  const tr = String(track).toLowerCase();
+
+  if (ex.includes('YKS')) {
+    const tyt = ['TYT Türkçe', 'TYT Matematik', 'TYT Geometri', 'TYT Fizik', 'TYT Kimya', 'TYT Biyoloji', 'TYT Tarih', 'TYT Coğrafya', 'TYT Felsefe'];
+    if (tr.includes('sayı') || tr.includes('sayi')) return [...tyt, 'AYT Matematik', 'AYT Fizik', 'AYT Kimya', 'AYT Biyoloji'];
+    if (tr.includes('eşit') || tr.includes('esit')) return [...tyt, 'AYT Edebiyat', 'AYT Matematik', 'AYT Tarih-1', 'AYT Coğrafya-1'];
+    if (tr.includes('söz') || tr.includes('soz')) return [...tyt, 'AYT Edebiyat', 'AYT Tarih-1', 'AYT Tarih-2', 'AYT Coğrafya-1', 'AYT Coğrafya-2', 'AYT Felsefe Grubu'];
+    if (tr.includes('dil')) return [...tyt, 'YDT İngilizce'];
+    return tyt;
+  }
+  if (ex.includes('KPSS')) return ['Türkçe', 'Matematik', 'Geometri', 'Tarih', 'Coğrafya', 'Vatandaşlık'];
+  if (ex.includes('DGS') || ex.includes('ALES')) return ['Sözel (Türkçe)', 'Sayısal (Matematik)', 'Geometri', 'Sözel Mantık', 'Sayısal Mantık'];
+  if (ex.includes('LGS')) return ['Türkçe', 'Matematik', 'Fen Bilimleri', 'T.C. İnkılap Tarihi', 'Din Kültürü', 'İngilizce'];
+  return ['Türkçe', 'Matematik', 'Tarih', 'Coğrafya'];
+}
 
 export default function MockExamsView({ currentUser, onNotify }) {
+  const subjectOptions = useMemo(() => {
+    const set = new Set(getPresetSubjects(currentUser?.exam, currentUser?.track));
+    (currentUser?.roadmap || []).forEach((c) => {
+      if (c?.subject && c.subject !== 'undefined') {
+        const prefix = c.category && !c.category.toLowerCase().includes('genel') ? `${c.category} ` : '';
+        set.add(`${prefix}${c.subject}`.trim());
+      }
+    });
+    return Array.from(set);
+  }, [currentUser?.exam, currentUser?.track, currentUser?.roadmap]);
+
   const [exams, setExams] = useState([]);
-  const [tab, setTab] = useState('list'); // 'list' | 'manual' | 'ai_exam' | 'ai_result'
+  const [tab, setTab] = useState('list');
   const [title, setTitle] = useState('');
   const [subjects, setSubjects] = useState([
     { name: 'Türkçe', correct: 0, wrong: 0, blank: 0 },
     { name: 'Matematik', correct: 0, wrong: 0, blank: 0 },
   ]);
 
-  // AI Süreli Deneme state'leri
-  const [aiCount, setAiCount] = useState(12);
+  const [selectedSubject, setSelectedSubject] = useState(subjectOptions[0] || 'Türkçe');
+  const [aiCount, setAiCount] = useState(10);
   const [loadingAi, setLoadingAi] = useState(false);
   const [aiExam, setAiExam] = useState(null);
   const [aiAnswers, setAiAnswers] = useState({});
   const [timeLeft, setTimeLeft] = useState(0);
   const [aiSummary, setAiSummary] = useState(null);
+  const [explanations, setExplanations] = useState({});
+  const [explainingIdx, setExplainingIdx] = useState(null);
   const timerRef = useRef(null);
+
+  useEffect(() => {
+    if (subjectOptions.length > 0 && !subjectOptions.includes(selectedSubject)) {
+      setSelectedSubject(subjectOptions[0]);
+    }
+  }, [subjectOptions, selectedSubject]);
 
   const loadExams = () => {
     if (!currentUser?.id) return;
-    apiRequest(`/api/mock-exams/${currentUser.id}`)
-      .then((res) => setExams(res.exams || []))
-      .catch(console.error);
+    apiRequest(`/api/mock-exams/${currentUser.id}`).then((r) => setExams(r.exams || [])).catch(console.error);
   };
 
   useEffect(() => { loadExams(); }, [currentUser?.id]);
@@ -37,11 +72,7 @@ export default function MockExamsView({ currentUser, onNotify }) {
     }
     timerRef.current = setInterval(() => {
       setTimeLeft((prev) => {
-        if (prev <= 1) {
-          playPomodoroAlarm();
-          finishAiExam();
-          return 0;
-        }
+        if (prev <= 1) { playPomodoroAlarm(); finishAiExam(); return 0; }
         return prev - 1;
       });
     }, 1000);
@@ -55,54 +86,46 @@ export default function MockExamsView({ currentUser, onNotify }) {
       await apiRequest('/api/mock-exams/record', {
         method: 'POST',
         body: JSON.stringify({
-          userId: currentUser.id,
-          title: title.trim(),
+          userId: currentUser.id, title: title.trim(),
           examType: currentUser.track ? `${currentUser.exam} (${currentUser.track})` : currentUser.exam,
-          source: 'manual',
-          subjects
+          source: 'manual', subjects
         })
       });
-      setTitle('');
-      loadExams();
-      setTab('list');
+      setTitle(''); loadExams(); setTab('list');
       onNotify?.('Deneme sonucu kaydedildi.');
-    } catch (err) {
-      onNotify?.(err.message);
-    }
+    } catch (err) { onNotify?.(err.message); }
   };
 
   const handleStartAiExam = async () => {
     setLoadingAi(true);
+    setExplanations({});
     try {
       const data = await apiRequest('/api/mock-exams/generate-ai', {
         method: 'POST',
-        body: JSON.stringify({ exam: currentUser.exam, track: currentUser.track, questionCount: aiCount })
+        body: JSON.stringify({
+          exam: currentUser.exam, track: currentUser.track,
+          subject: selectedSubject, questionCount: aiCount
+        })
       });
-      setAiExam(data);
-      setAiAnswers({});
+      setAiExam(data); setAiAnswers({});
       setTimeLeft((data.durationMinutes || 15) * 60);
       setTab('ai_exam');
     } catch (err) {
       onNotify?.(err.message || 'AI deneme oluşturulamadı.');
-    } finally {
-      setLoadingAi(false);
-    }
+    } finally { setLoadingAi(false); }
   };
 
   const finishAiExam = async () => {
     if (!aiExam) return;
     if (timerRef.current) clearInterval(timerRef.current);
-    const subjectMap = {};
-    aiExam.questions.forEach((q, idx) => {
-      const key = `${q.section ? q.section + ' ' : ''}${q.subject || 'Genel'}`;
-      if (!subjectMap[key]) subjectMap[key] = { name: key, correct: 0, wrong: 0, blank: 0 };
-      const chosen = aiAnswers[idx];
-      if (chosen === undefined) subjectMap[key].blank += 1;
-      else if (chosen === q.correctIndex) subjectMap[key].correct += 1;
-      else subjectMap[key].wrong += 1;
+    let c = 0, w = 0, b = 0;
+    aiExam.questions.forEach((q, i) => {
+      const ch = aiAnswers[i];
+      if (ch === undefined) b += 1;
+      else if (ch === q.correctIndex) c += 1;
+      else w += 1;
     });
-
-    const subjectArr = Object.values(subjectMap);
+    const subjectArr = [{ name: aiExam.subject || selectedSubject, correct: c, wrong: w, blank: b }];
     try {
       const res = await apiRequest('/api/mock-exams/record', {
         method: 'POST',
@@ -111,13 +134,26 @@ export default function MockExamsView({ currentUser, onNotify }) {
           source: 'ai', durationMinutes: aiExam.durationMinutes, subjects: subjectArr
         })
       });
-      setAiSummary({ saved: res.exam, subjects: subjectArr });
-      loadExams();
-      setTab('ai_result');
-    } catch (err) {
-      setAiSummary({ subjects: subjectArr });
-      setTab('ai_result');
+      setAiSummary({ saved: res.exam }); loadExams(); setTab('ai_result');
+    } catch {
+      setAiSummary({ saved: null }); setTab('ai_result');
     }
+  };
+
+  const handleExplainWrong = async (idx, q) => {
+    setExplainingIdx(idx);
+    try {
+      const res = await apiRequest('/api/mock-exams/explain-wrong', {
+        method: 'POST',
+        body: JSON.stringify({
+          text: q.text, options: q.options,
+          correctIndex: q.correctIndex, userChoiceIndex: aiAnswers[idx]
+        })
+      });
+      setExplanations((prev) => ({ ...prev, [idx]: res.explanation }));
+    } catch (err) {
+      onNotify?.(err.message || 'Çözüm alınamadı.');
+    } finally { setExplainingIdx(null); }
   };
 
   const handleDelete = async (id) => {
@@ -125,7 +161,7 @@ export default function MockExamsView({ currentUser, onNotify }) {
     loadExams();
   };
 
-  const fmtTime = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+  const fmtTime = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
   if (tab === 'ai_exam' && aiExam) {
     return (
@@ -139,19 +175,15 @@ export default function MockExamsView({ currentUser, onNotify }) {
             <span className={`px-3 py-1.5 rounded-xl font-mono text-xs font-bold inline-flex items-center gap-1.5 ${timeLeft < 60 ? 'bg-rose-500/20 text-rose-300' : 'bg-indigo-500/15 text-indigo-300'}`}>
               <Clock className="w-3.5 h-3.5" />{fmtTime(timeLeft)}
             </span>
-            <button type="button" onClick={finishAiExam} className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-4 py-2 rounded-xl">
-              Denemeyi Bitir
-            </button>
+            <button type="button" onClick={finishAiExam} className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-4 py-2 rounded-xl">Denemeyi Bitir</button>
           </div>
         </div>
 
         <div className="space-y-4">
           {aiExam.questions.map((q, idx) => (
             <div key={idx} className="bg-[#161920] border border-slate-800 rounded-2xl p-5 space-y-3">
-              <div className="flex items-center gap-2 text-[11px] font-semibold text-indigo-400">
-                <span>Soru {idx + 1}</span>
-                <span>• {q.section} {q.subject}</span>
-                {q.topic && <span className="text-slate-500">({q.topic})</span>}
+              <div className="text-[11px] font-semibold text-indigo-400">
+                Soru {idx + 1} • {q.subject} {q.topic ? `(${q.topic})` : ''}
               </div>
               <p className="text-sm text-slate-100 leading-relaxed whitespace-pre-line">{q.text}</p>
               <div className="space-y-2">
@@ -159,11 +191,9 @@ export default function MockExamsView({ currentUser, onNotify }) {
                   <button
                     key={optIdx}
                     type="button"
-                    onClick={() => setAiAnswers((prev) => ({ ...prev, [idx]: optIdx }))}
+                    onClick={() => setAiAnswers((p) => ({ ...p, [idx]: optIdx }))}
                     className={`w-full text-left p-3 rounded-xl border text-xs md:text-sm transition ${
-                      aiAnswers[idx] === optIdx
-                        ? 'bg-indigo-600/25 border-indigo-500 text-white font-medium'
-                        : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                      aiAnswers[idx] === optIdx ? 'bg-indigo-600/25 border-indigo-500 text-white font-medium' : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
                     }`}
                   >
                     {opt}
@@ -205,11 +235,28 @@ export default function MockExamsView({ currentUser, onNotify }) {
             const chosen = aiAnswers[idx];
             const ok = chosen === q.correctIndex;
             return (
-              <div key={idx} className={`border rounded-2xl p-4 space-y-2 ${ok ? 'bg-emerald-950/25 border-emerald-500/40' : 'bg-rose-950/25 border-rose-500/40'}`}>
-                <div className="text-xs font-bold text-white">Soru {idx + 1}: {chosen === undefined ? 'Boş' : ok ? 'Doğru' : 'Yanlış'}</div>
+              <div key={idx} className={`border rounded-2xl p-4 space-y-2.5 ${ok ? 'bg-emerald-950/25 border-emerald-500/40' : 'bg-rose-950/25 border-rose-500/40'}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-white">Soru {idx + 1}: {chosen === undefined ? 'Boş' : ok ? 'Doğru' : 'Yanlış'}</span>
+                  {!ok && !explanations[idx] && (
+                    <button
+                      type="button"
+                      disabled={explainingIdx === idx}
+                      onClick={() => handleExplainWrong(idx, q)}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-indigo-200 px-3 py-1.5 rounded-lg"
+                    >
+                      {explainingIdx === idx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bot className="w-3.5 h-3.5" />}
+                      <span>AI Çözümünü Göster</span>
+                    </button>
+                  )}
+                </div>
                 <p className="text-xs text-slate-200">{q.text}</p>
                 <div className="text-xs text-emerald-300">Doğru Cevap: <strong>{q.options[q.correctIndex]}</strong></div>
-                {q.explanation && <div className="text-xs text-slate-300 bg-slate-950/50 p-2.5 rounded-xl">{q.explanation}</div>}
+                {explanations[idx] && (
+                  <div className="text-xs text-slate-200 bg-slate-950/70 border border-indigo-500/30 p-3 rounded-xl leading-relaxed">
+                    <strong className="text-indigo-300">AI Çözümü: </strong>{explanations[idx]}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -226,30 +273,37 @@ export default function MockExamsView({ currentUser, onNotify }) {
             <FileBarChart2 className="w-5 h-5 text-indigo-400" />
             <div>
               <h2 className="text-xl font-bold text-white">Deneme Net Takip & AI Deneme</h2>
-              <p className="text-xs text-slate-400">Otomatik net hesabı (D - Y/4) ve {currentUser.exam} {currentUser.track} için süreli yapay zeka denemeleri.</p>
+              <p className="text-xs text-slate-400">{currentUser.exam} {currentUser.track} için ders seçip 40 soruya kadar süreli deneme oluştur.</p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <select value={aiCount} onChange={(e) => setAiCount(Number(e.target.value))} className="bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white outline-none">
-              <option value={8}>8 Soru</option>
-              <option value={12}>12 Soru</option>
-              <option value={20}>20 Soru</option>
-            </select>
-            <button type="button" disabled={loadingAi} onClick={handleStartAiExam} className="bg-gradient-to-r from-indigo-600 to-rose-500 text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5">
-              {loadingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-              <span>AI Süreli Deneme Başlat</span>
-            </button>
-            <button type="button" onClick={() => setTab(tab === 'manual' ? 'list' : 'manual')} className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold px-3.5 py-2 rounded-xl inline-flex items-center gap-1.5">
-              <Plus className="w-3.5 h-3.5" /><span>{tab === 'manual' ? 'Listeye Dön' : 'Net Ekle'}</span>
-            </button>
-          </div>
+          <button type="button" onClick={() => setTab(tab === 'manual' ? 'list' : 'manual')} className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold px-3.5 py-2 rounded-xl inline-flex items-center gap-1.5">
+            <Plus className="w-3.5 h-3.5" /><span>{tab === 'manual' ? 'Listeye Dön' : 'Manuel Net Ekle'}</span>
+          </button>
+        </div>
+
+        <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center gap-2.5">
+          <select value={selectedSubject} onChange={(e) => setSelectedSubject(e.target.value)} className="flex-1 min-w-[180px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none">
+            {subjectOptions.map((sub) => <option key={sub} value={sub}>{sub}</option>)}
+          </select>
+
+          <select value={aiCount} onChange={(e) => setAiCount(Number(e.target.value))} className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none">
+            <option value={10}>10 Soru</option>
+            <option value={20}>20 Soru</option>
+            <option value={30}>30 Soru</option>
+            <option value={40}>40 Soru</option>
+          </select>
+
+          <button type="button" disabled={loadingAi} onClick={handleStartAiExam} className="bg-gradient-to-r from-indigo-600 to-rose-500 text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5">
+            {loadingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            <span>AI Deneme Başlat</span>
+          </button>
         </div>
       </div>
 
       {tab === 'manual' && (
         <form onSubmit={handleSaveManual} className="bg-[#161920] border border-slate-800 rounded-3xl p-6 space-y-4">
-          <input required type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Deneme adı (Örn: Genel Deneme 1)" className="w-full bg-slate-900 border border-slate-800 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-sm text-white outline-none" />
+          <input required type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Deneme adı (Örn: Türkçe Genel Deneme 1)" className="w-full bg-slate-900 border border-slate-800 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-sm text-white outline-none" />
           <div className="space-y-2.5">
             {subjects.map((s, idx) => {
               const net = ((Number(s.correct) || 0) - (Number(s.wrong) || 0) / 4).toFixed(2);
@@ -275,7 +329,7 @@ export default function MockExamsView({ currentUser, onNotify }) {
         <div className="space-y-3">
           {exams.length === 0 ? (
             <div className="bg-[#161920] border border-slate-800 rounded-3xl p-10 text-center text-xs text-slate-500">
-              Henüz kayıtlı deneme yok. Yukarıdan manuel net ekleyebilir veya AI Süreli Deneme başlatabilirsin.
+              Henüz kayıtlı deneme yok. Yukarıdan ders seçip AI deneme başlatabilir veya manuel net ekleyebilirsin.
             </div>
           ) : (
             exams.map((ex) => (
@@ -285,17 +339,11 @@ export default function MockExamsView({ currentUser, onNotify }) {
                     <h3 className="text-sm font-bold text-white">{ex.title}</h3>
                     <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 uppercase">{ex.source === 'ai' ? 'AI' : 'Manuel'}</span>
                   </div>
-                  <div className="text-xs text-slate-400 mt-1">
-                    {ex.total_correct} Doğru • {ex.total_wrong} Yanlış • {ex.total_blank} Boş
-                  </div>
+                  <div className="text-xs text-slate-400 mt-1">{ex.total_correct} Doğru • {ex.total_wrong} Yanlış • {ex.total_blank} Boş</div>
                 </div>
                 <div className="flex items-center gap-4">
-                  <span className="text-sm font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-xl">
-                    {ex.total_net} Net
-                  </span>
-                  <button type="button" onClick={() => handleDelete(ex.id)} className="text-slate-500 hover:text-rose-400">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <span className="text-sm font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-xl">{ex.total_net} Net</span>
+                  <button type="button" onClick={() => handleDelete(ex.id)} className="text-slate-500 hover:text-rose-400"><Trash2 className="w-4 h-4" /></button>
                 </div>
               </div>
             ))
