@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { apiRequest } from '../services/socket';
 import { playPomodoroAlarm } from '../utils/sound';
+import AiLoadingScreen from './ui/AiLoadingScreen';
 import { FileBarChart2, Sparkles, Plus, Trash2, Clock, Loader2, ArrowLeft, Bot } from 'lucide-react';
 
 function getPresetSubjects(exam = 'KPSS', track = '') {
@@ -267,6 +268,12 @@ export default function MockExamsView({ currentUser, onNotify }) {
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
+      {loadingAi && (
+        <AiLoadingScreen
+          title={`${selectedSubject} Denemesi Hazırlanıyor`}
+          subtitle={`${currentUser.exam}${currentUser.track ? " (" + currentUser.track + ")" : ""} için ${aiCount} soruluk süreli deneme oluşturuluyor.`}
+        />
+      )}
       <div className="bg-[#161920] border border-slate-800 rounded-3xl p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
