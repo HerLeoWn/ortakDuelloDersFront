@@ -61,6 +61,7 @@ export default function MockExamsView({ currentUser, onNotify, initialSubject, o
   const [loadingAi, setLoadingAi] = useState(false);
   const [aiExam, setAiExam] = useState(null);
   const [aiAnswers, setAiAnswers] = useState({});
+  const [activeQIdx, setActiveQIdx] = useState(0);
   const [timeLeft, setTimeLeft] = useState(0);
   const [aiSummary, setAiSummary] = useState(null);
   const [explanations, setExplanations] = useState({});
@@ -104,6 +105,39 @@ export default function MockExamsView({ currentUser, onNotify, initialSubject, o
     return () => clearInterval(timerRef.current);
   }, [tab, timeLeft > 0]);
 
+  useEffect(() => {
+    if (tab !== 'ai_exam' || !aiExam?.questions?.length) return;
+    const onKeyDown = (e) => {
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      const key = e.key.toLowerCase();
+      const map = { a: 0, b: 1, c: 2, d: 3, e: 4, '1': 0, '2': 1, '3': 2, '4': 3, '5': 4 };
+      const q = aiExam.questions[activeQIdx];
+      if (key in map && q && q.options && map[key] < q.options.length) {
+        e.preventDefault();
+        setAiAnswers((prev) => ({ ...prev, [activeQIdx]: map[key] }));
+        return;
+      }
+      if (key === 'enter' || key === 'arrowdown') {
+        e.preventDefault();
+        setActiveQIdx((prev) => {
+          const next = Math.min(aiExam.questions.length - 1, prev + 1);
+          document.getElementById(`mock-q-${next}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return next;
+        });
+      } else if (key === 'arrowup') {
+        e.preventDefault();
+        setActiveQIdx((prev) => {
+          const next = Math.max(0, prev - 1);
+          document.getElementById(`mock-q-${next}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return next;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [tab, aiExam, activeQIdx]);
+
   const handleSaveManual = async (e) => {
     e.preventDefault();
     if (!title.trim()) return;
@@ -132,7 +166,7 @@ export default function MockExamsView({ currentUser, onNotify, initialSubject, o
           subject: selectedSubject, questionCount: aiCount
         })
       });
-      setAiExam(data); setAiAnswers({});
+      setAiExam(data); setAiAnswers({}); setActiveQIdx(0);
       setTimeLeft((data.durationMinutes || 15) * 60);
       setTab('ai_exam');
     } catch (err) {
@@ -194,7 +228,7 @@ export default function MockExamsView({ currentUser, onNotify, initialSubject, o
         <div className="bg-[#161920] border border-indigo-500/40 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 sticky top-16 z-20">
           <div>
             <h3 className="text-sm font-bold text-white">{aiExam.title}</h3>
-            <span className="text-xs text-slate-400">{Object.keys(aiAnswers).length} / {aiExam.questions.length} soru işaretlendi</span>
+            <span className="text-xs text-slate-400">{Object.keys(aiAnswers).length} / {aiExam.questions.length} soru işaretlendi • <span className="font-mono text-indigo-300">A-E / 1-5</span> şık, <span className="font-mono text-indigo-300">Enter</span> sonraki</span>
           </div>
           <div className="flex items-center gap-3">
             <span className={`px-3 py-1.5 rounded-xl font-mono text-xs font-bold inline-flex items-center gap-1.5 ${timeLeft < 60 ? 'bg-rose-500/20 text-rose-300' : 'bg-indigo-500/15 text-indigo-300'}`}>
@@ -206,7 +240,7 @@ export default function MockExamsView({ currentUser, onNotify, initialSubject, o
 
         <div className="space-y-4">
           {aiExam.questions.map((q, idx) => (
-            <div key={idx} className="bg-[#161920] border border-slate-800 rounded-2xl p-5 space-y-3">
+            <div id={`mock-q-${idx}`} key={idx} onClick={() => setActiveQIdx(idx)} className={`bg-[#161920] border rounded-2xl p-5 space-y-3 transition ${activeQIdx === idx ? 'border-indigo-500/60 ring-2 ring-indigo-500/15' : 'border-slate-800'}`}>
               <div className="text-[11px] font-semibold text-indigo-400">
                 Soru {idx + 1} • {q.subject} {q.topic ? `(${q.topic})` : ''}
               </div>

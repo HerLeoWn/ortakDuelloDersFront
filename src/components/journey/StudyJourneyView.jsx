@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { apiRequest } from '../../services/socket';
 import {
   getDaysRemaining,
   formatDateTR,
@@ -10,7 +11,7 @@ import CelebrationModal from './CelebrationModal';
 import {
   Flame, CalendarDays, Check, Coffee, Settings2,
   Clock, Sparkles, Award, RefreshCw, BookOpen,
-  Zap, ArrowRight, Circle, CheckCircle2, ChevronRight
+  Zap, ArrowRight, Circle, CheckCircle2, ChevronRight, TrendingDown, Users
 } from 'lucide-react';
 
 const BADGE_RULES = [
@@ -53,6 +54,48 @@ export default function StudyJourneyView({
     setEditing(false);
     setSelectedDayId(new Date().getDay());
     onNotify?.('Kişisel çalışma planın oluşturuldu.');
+  };
+
+  const [weakSubjectAlert, setWeakSubjectAlert] = useState(null);
+
+  useEffect(() => {
+    if (!userId) return;
+    apiRequest(`/api/mock-exams/${userId}`)
+      .then((res) => {
+        const list = res.exams || [];
+        if (list.length < 2) return;
+        const bySubject = {};
+        // list en yeniden eskiye gelir
+        for (const ex of list) {
+          for (const sub of Array.isArray(ex.subjects) ? ex.subjects : []) {
+            if (!sub?.name) continue;
+            if (!bySubject[sub.name]) bySubject[sub.name] = [];
+            bySubject[sub.name].push(Number(sub.net) || 0);
+          }
+        }
+        let worst = null;
+        for (const [name, vals] of Object.entries(bySubject)) {
+          if (vals.length < 2) continue;
+          const delta = Number((vals[0] - vals[1]).toFixed(2));
+          if (delta < 0 && (!worst || delta < worst.delta)) {
+            worst = { name, last: vals[0], prev: vals[1], delta };
+          }
+        }
+        setWeakSubjectAlert(worst);
+      })
+      .catch(() => {});
+  }, [userId]);
+
+  const prioritizeSubjectFromAlert = (subjectName) => {
+    if (!journey) return;
+    const prevPrio = Array.isArray(journey.prioritySubjects) ? journey.prioritySubjects : [];
+    if (prevPrio.includes(subjectName)) {
+      onNotify?.(`"${subjectName}" zaten öncelikli derslerinde.`);
+      return;
+    }
+    const nextPrio = [...prevPrio, subjectName].slice(-3);
+    persist({ ...journey, prioritySubjects: nextPrio });
+    onNotify?.(`"${subjectName}" öncelikli derslerine eklendi.`);
   };
 
   const completedDaysCount = useMemo(() => {
@@ -306,6 +349,61 @@ export default function StudyJourneyView({
             </span>
           );
         })}
+      </div>
+
+
+      {/* Zayıf Ders Uyarısı (Son 2 Deneme Karşılaştırması) */}
+      {weakSubjectAlert && (
+        <div className="bg-rose-500/[0.06] border border-rose-400/25 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-xl bg-rose-500/15 border border-rose-400/25 flex items-center justify-center text-rose-300 shrink-0">
+              <TrendingDown className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-xs font-semibold text-white">
+                {weakSubjectAlert.name} netlerinde düşüş var ({weakSubjectAlert.delta} net)
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Önceki: {weakSubjectAlert.prev} net • Son: {weakSubjectAlert.last} net
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => prioritizeSubjectFromAlert(weakSubjectAlert.name)}
+              className="text-[11px] font-medium px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-slate-200 transition"
+            >
+              Önceliğe Al
+            </button>
+            <button
+              type="button"
+              onClick={() => onStartQuickMock?.(weakSubjectAlert.name)}
+              className="text-[11px] font-medium px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-rose-100 transition"
+            >
+              10 Soru Çöz
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Ortak Haftalık Özet */}
+      <div className="bg-[#12151c] border border-white/[0.06] rounded-2xl px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex items-center gap-2 text-slate-300">
+          <Users className="w-4 h-4 text-indigo-400 shrink-0" />
+          <span>
+            Bu hafta <strong className="text-white">{completedDaysCount} gün</strong> tamamlandı • Hedef{' '}
+            <strong className="text-white">{journey.weeklyHours} saat</strong>
+          </span>
+        </div>
+        <span className="text-[11px] text-slate-500">
+          {completedDaysCount >= 5
+            ? 'Ritim çok iyi, aynı çizgide devam.'
+            : completedDaysCount > 0
+            ? 'Küçük adımlarla seri büyüyor.'
+            : 'Bugünkü ilk görevi tamamlayıp seriyi başlat.'}
+        </span>
       </div>
 
       {/* Ana Grid: Dikey Haftalık Timeline + Günlük Görev Kartı */}
