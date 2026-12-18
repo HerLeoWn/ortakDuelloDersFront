@@ -13,7 +13,7 @@ export default function SplashScreen({ message = 'Hazırlanıyor...', leaving = 
 
       <div className="text-center space-y-1.5">
         <h1 className="text-lg font-semibold tracking-tight text-white">
-          Biz Çalışıyoruz
+          Lumen
         </h1>
         <p className="text-xs text-slate-400 animate-pulse">{message}</p>
       </div>

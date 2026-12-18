@@ -75,7 +75,7 @@ export default function AuthScreen({ onAuthSuccess }) {
             &
           </div>
           <div>
-            <h1 className="text-xl font-bold text-white">Biz Çalışıyoruz</h1>
+            <h1 className="text-xl font-bold text-white">Lumen</h1>
             <p className="text-xs text-slate-400">Canlı Ortak Çalışma & Soru Düellosu</p>
           </div>
         </div>

@@ -228,7 +228,7 @@ export default function App() {
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-rose-500 flex items-center justify-center font-bold text-white shadow-lg shrink-0">&</div>
                 <div>
-                  <h1 className="font-bold text-base text-white">Biz Çalışıyoruz</h1>
+                  <h1 className="font-bold text-base text-white">Lumen</h1>
                   <p className="text-[11px] text-slate-400">{currentUser.exam} {currentUser.track && `• ${currentUser.track}`}</p>
                 </div>
               </div>
