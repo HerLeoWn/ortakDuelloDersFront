@@ -183,42 +183,142 @@ export default function LandingPage({ onOpenAuth }) {
         </div>
       </section>
 
-      {/* İNDİRME KARTI */}
-      <section id="indir" className="max-w-5xl mx-auto px-5 py-16">
-        <div className="relative overflow-hidden rounded-3xl bg-[#12151c] border border-white/[0.08] p-8 md:p-12">
-          <div className="absolute -right-20 -top-20 w-72 h-72 rounded-full bg-indigo-600/15 blur-[90px] pointer-events-none" />
-          <div className="relative flex flex-col md:flex-row items-start md:items-center justify-between gap-8">
-            <div className="space-y-3 max-w-lg">
-              <div className="inline-flex items-center gap-2 text-xs font-medium text-emerald-400">
-                <Monitor className="w-4 h-4" />
-                <span>Lumen Desktop • {APP_VERSION}</span>
+      {/* İNDİRME MERKEZİ */}
+      <section id="indir" className="max-w-6xl mx-auto px-5 py-16">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-8">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
+            <span className="text-white font-semibold">Lumen</span>
+            <span>/</span>
+            <span>İndirme Merkezi</span>
+          </div>
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-medium text-emerald-300">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span>Canlı Sürüm: {APP_VERSION}</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+          <div className="relative overflow-hidden rounded-3xl bg-[#12151c] border border-white/[0.08] p-7 md:p-8 flex flex-col justify-between">
+            <div className="absolute -top-24 -left-24 w-64 h-64 rounded-full bg-indigo-600/15 blur-[90px] pointer-events-none" />
+            <div className="relative space-y-5">
+              <div className="flex items-center gap-3">
+                <BrandLogo size={42} />
+                <div>
+                  <div className="text-lg font-bold text-white leading-tight">Lumen</div>
+                  <div className="text-xs text-slate-400">Desktop</div>
+                </div>
               </div>
-              <h2 className="text-2xl md:text-3xl font-bold text-white">Lumen'i masaüstüne indir</h2>
-              <p className="text-xs md:text-sm text-slate-400 leading-relaxed">
-                Özel açılış ekranı, hızlı başlatma ve tam ekran çalışma odağıyla Windows bilgisayarında kesintisiz kullan.
-              </p>
-              <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-slate-400">
-                <span className="inline-flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> Windows 10/11 (64-bit)</span>
-                <span className="inline-flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> Bulut senkronizasyonu</span>
+
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.08] text-slate-200 font-medium">
+                  {APP_VERSION} • Windows 10/11 (64-bit)
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 font-mono">
+                  Lumen-Setup.exe
+                </span>
+              </div>
+
+              <div>
+                <h2 className="text-2xl md:text-3xl font-bold text-white">Lumen'i Masaüstüne İndir</h2>
+                <p className="text-xs text-slate-400 mt-1.5">
+                  Direkt indirme, hızlı kurulum ve bulut senkronizasyonuyla kesintisiz çalış.
+                </p>
+              </div>
+
+              <a
+                href={DOWNLOAD_URL}
+                download="Lumen-Setup.exe"
+                className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-sm font-semibold flex items-center justify-center gap-2.5 transition shadow-xl shadow-indigo-600/25"
+              >
+                <Download className="w-4 h-4" />
+                <span>Windows için İndir (.exe)</span>
+              </a>
+
+              <div className="pt-2 space-y-2.5">
+                <div className="text-xs font-semibold text-white">Sürüm Notları ({APP_VERSION})</div>
+                <ul className="space-y-2 text-xs text-slate-400">
+                  {[
+                    'Canlı soru düelloları & ortak çalışma odaları',
+                    'Riot-stili hızlı başlangıç & güncelleme ekranı',
+                    'Gelişmiş deneme & net analiz grafikleri',
+                    'Odaklanma (Pomodoro) & kişisel yol haritası'
+                  ].map((note) => (
+                    <li key={note} className="flex items-center gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>{note}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
             </div>
 
-            <div className="flex flex-col gap-2.5 w-full md:w-auto shrink-0">
-              <a
-                href={DOWNLOAD_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="px-7 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold flex items-center justify-center gap-2 transition shadow-lg shadow-indigo-600/20"
-              >
-                <Download className="w-4 h-4" />
-                <span>İndir (.exe)</span>
-              </a>
+            <div className="relative pt-5 mt-6 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span>Lumen Desktop • {APP_VERSION}</span>
+              <span className="inline-flex items-center gap-1.5 text-emerald-400/90">
+                <ShieldCheck className="w-3.5 h-3.5" /> GitHub Releases
+              </span>
+            </div>
+          </div>
+
+          <div className="relative overflow-hidden rounded-3xl bg-[#12151c] border border-white/[0.08] p-7 md:p-8 flex flex-col justify-between">
+            <div className="absolute -bottom-24 -right-24 w-64 h-64 rounded-full bg-emerald-500/10 blur-[90px] pointer-events-none" />
+            <div className="relative">
+              <h3 className="text-xl font-bold text-white">Hızlı Kurulum Rehberi</h3>
+              <p className="text-xs text-slate-400 mt-1 mb-6">
+                Sadece 3 adımda masaüstünde çalışmaya başla.
+              </p>
+
+              <div className="space-y-3">
+                {[
+                  {
+                    step: '01',
+                    title: 'İndir',
+                    desc: 'Soldaki butona tıklayarak Lumen-Setup.exe dosyasını bilgisayarına indir.',
+                    icon: Download
+                  },
+                  {
+                    step: '02',
+                    title: 'Çalıştır',
+                    desc: 'İndirilen dosyaya çift tıkla; Lumen arka planda birkaç saniyede otomatik kurulur.',
+                    icon: Monitor
+                  },
+                  {
+                    step: '03',
+                    title: 'Başla',
+                    desc: 'Masaüstündeki Lumen ikonuna tıkla; açılış ve güncelleme kontrolünden sonra hemen giriş yap.',
+                    icon: Sparkles
+                  }
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <div
+                      key={item.step}
+                      className="p-4 rounded-2xl bg-[#0b0d12]/80 border border-white/[0.06] flex items-center gap-4"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-xs font-mono font-bold text-indigo-300 shrink-0">
+                        {item.step}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-semibold text-white">{item.title}</div>
+                        <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">{item.desc}</p>
+                      </div>
+                      <Icon className="w-4 h-4 text-slate-500 shrink-0 hidden sm:block" />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="relative mt-6 p-3.5 rounded-2xl bg-[#0b0d12]/70 border border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-slate-400">Kurulum yapmak istemiyor musun?</span>
               <button
                 type="button"
                 onClick={() => onOpenAuth('login')}
-                className="px-7 py-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-slate-200 text-xs font-semibold transition"
+                className="inline-flex items-center gap-1.5 font-semibold text-indigo-400 hover:text-indigo-300 transition"
               >
-                Zaten hesabım var, giriş yap
+                <Globe className="w-3.5 h-3.5" />
+                <span>Tarayıcıda devam et</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>

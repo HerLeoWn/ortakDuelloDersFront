@@ -49,7 +49,7 @@
       align-items: center;
       justify-content: center;
       margin-bottom: 22px;
-      animation: popIn 0.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      animation: popIn 1.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
     .ring {
       position: absolute;
@@ -77,7 +77,7 @@
       text-transform: uppercase;
       letter-spacing: 0.38em;
       padding-left: 0.38em;
-      animation: textReveal 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.15s both;
+      animation: textReveal 1.2s cubic-bezier(0.22, 1, 0.36, 1) 0.3s both;
       z-index: 2;
     }
     .bar {
@@ -94,7 +94,7 @@
       width: 0%;
       background: linear-gradient(90deg, #6366f1, #38bdf8, #34d399);
       border-radius: 999px;
-      animation: fillBar 2.2s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+      animation: fillBar 4.0s cubic-bezier(0.4, 0, 0.2, 1) forwards;
     }
     .sub {
       margin-top: 10px;
@@ -145,7 +145,17 @@
 
     <div class="title">Lumen</div>
     <div class="bar"><div class="bar-fill"></div></div>
-    <div class="sub">Başlatılıyor</div>
+    <div class="sub" id="statusText">Sunucuya bağlanılıyor...</div>
+    <script>
+      const steps = [
+        [0, "Sunucuya bağlanılıyor..."],
+        [1100, "Güncellemeler kontrol ediliyor..."],
+        [2400, "Çalışma alanı hazırlanıyor..."],
+        [3400, "Lumen başlatılıyor..."]
+      ];
+      const el = document.getElementById("statusText");
+      steps.forEach(([ms, text]) => setTimeout(() => { if (el) el.textContent = text; }, ms));
+    </script>
   </div>
 </body>
 </html>
