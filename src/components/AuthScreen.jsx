@@ -7,13 +7,14 @@ import {
 } from 'lucide-react';
 
 export default function AuthScreen({ onAuthSuccess }) {
-  // 'login' | 'register' | 'verify' | 'forgot' | 'reset'
+  // 'login' | 'register' | 'verify' | 'forgot' | 'verify_reset' | 'reset'
   const [authMode, setAuthMode] = useState('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -46,7 +47,11 @@ export default function AuthScreen({ onAuthSuccess }) {
   const switchMode = (mode) => {
     setAuthMode(mode);
     clearAlerts();
-    setCode('');
+    if (mode === 'login' || mode === 'register' || mode === 'forgot') {
+      setCode('');
+      setNewPassword('');
+      setConfirmPassword('');
+    }
   };
 
   const handleLoginOrRegister = async (e) => {
@@ -129,6 +134,42 @@ export default function AuthScreen({ onAuthSuccess }) {
       });
       setInfoMsg(data.message || 'Şifre sıfırlama kodu gönderildi.');
       setCode('');
+      setAuthMode('verify_reset');
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendResetCode = async () => {
+    clearAlerts();
+    setResending(true);
+    try {
+      const data = await apiRequest('/api/auth/forgot-password', {
+        method: 'POST',
+        body: JSON.stringify({ email })
+      });
+      setInfoMsg(data.message || 'Yeni sıfırlama kodu gönderildi.');
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setResending(false);
+    }
+  };
+
+  const handleVerifyResetCode = async (e) => {
+    e.preventDefault();
+    clearAlerts();
+    setLoading(true);
+    try {
+      const data = await apiRequest('/api/auth/verify-reset-code', {
+        method: 'POST',
+        body: JSON.stringify({ email, code })
+      });
+      setInfoMsg(data.message || 'Kod doğrulandı. Şimdi yeni şifreni belirleyebilirsin.');
+      setNewPassword('');
+      setConfirmPassword('');
       setAuthMode('reset');
     } catch (err) {
       setErrorMsg(err.message);
@@ -140,6 +181,16 @@ export default function AuthScreen({ onAuthSuccess }) {
   const handleResetSubmit = async (e) => {
     e.preventDefault();
     clearAlerts();
+
+    if (newPassword.length < 6) {
+      setErrorMsg('Yeni şifre en az 6 karakter olmalı.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErrorMsg('Girdiğin şifreler birbiriyle eşleşmiyor.');
+      return;
+    }
+
     setLoading(true);
     try {
       const data = await apiRequest('/api/auth/reset-password', {
@@ -149,6 +200,7 @@ export default function AuthScreen({ onAuthSuccess }) {
       setInfoMsg(data.message || 'Şifren güncellendi. Giriş yapabilirsin.');
       setPassword('');
       setNewPassword('');
+      setConfirmPassword('');
       setCode('');
       setAuthMode('login');
     } catch (err) {
@@ -183,7 +235,7 @@ export default function AuthScreen({ onAuthSuccess }) {
           </div>
         )}
 
-        {/* E-POSTA DOĞRULAMA EKRANI */}
+        {/* E-POSTA DOĞRULAMA EKRANI (KAYIT) */}
         {authMode === 'verify' && (
           <form onSubmit={handleVerifyEmail} className="space-y-4">
             <button
@@ -241,7 +293,7 @@ export default function AuthScreen({ onAuthSuccess }) {
           </form>
         )}
 
-        {/* ŞİFREMİ UNUTTUM (KOD İSTEME) */}
+        {/* ŞİFREMİ UNUTTUM (1/3: E-POSTA) */}
         {authMode === 'forgot' && (
           <form onSubmit={handleForgotSubmit} className="space-y-4">
             <button
@@ -256,7 +308,7 @@ export default function AuthScreen({ onAuthSuccess }) {
             <div>
               <h2 className="text-lg font-bold text-white">Şifre Sıfırlama</h2>
               <p className="text-xs text-slate-400 mt-1">
-                Kayıtlı e-posta adresini gir, 6 haneli sıfırlama kodunu gönderelim.
+                Kayıtlı e-posta adresini gir, 6 haneli doğrulama kodunu gönderelim.
               </p>
             </div>
 
@@ -290,9 +342,9 @@ export default function AuthScreen({ onAuthSuccess }) {
           </form>
         )}
 
-        {/* YENİ ŞİFRE BELİRLEME */}
-        {authMode === 'reset' && (
-          <form onSubmit={handleResetSubmit} className="space-y-4">
+        {/* ŞİFREMİ UNUTTUM (2/3: SADECE KODU DOĞRULA) */}
+        {authMode === 'verify_reset' && (
+          <form onSubmit={handleVerifyResetCode} className="space-y-4">
             <button
               type="button"
               onClick={() => switchMode('forgot')}
@@ -303,9 +355,10 @@ export default function AuthScreen({ onAuthSuccess }) {
             </button>
 
             <div>
-              <h2 className="text-lg font-bold text-white">Yeni Şifre Belirle</h2>
+              <div className="text-[10px] font-mono uppercase tracking-wider text-indigo-400 mb-1">Adım 1 / 2</div>
+              <h2 className="text-lg font-bold text-white">Kodu Doğrula</h2>
               <p className="text-xs text-slate-400 mt-1">
-                <strong className="text-slate-200">{email}</strong> adresine gelen kodu ve yeni şifreni gir.
+                <strong className="text-slate-200">{email}</strong> adresine gönderilen 6 haneli kodu gir. Kod onaylandığında yeni şifreni belirleyebileceksin.
               </p>
             </div>
 
@@ -319,8 +372,53 @@ export default function AuthScreen({ onAuthSuccess }) {
                 value={code}
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
                 placeholder="123456"
-                className="w-full bg-[#0b0d12] border border-white/10 focus:border-indigo-500 rounded-xl py-2.5 px-4 text-center text-lg font-mono tracking-[0.4em] text-white outline-none"
+                className="w-full bg-[#0b0d12] border border-white/10 focus:border-indigo-500 rounded-xl py-3 px-4 text-center text-xl font-mono tracking-[0.5em] text-white outline-none"
               />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || code.length !== 6}
+              className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold py-3 rounded-xl flex items-center justify-center gap-2 transition"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : (
+                <>
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Kodu Doğrula</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleResendResetCode}
+              disabled={resending}
+              className="w-full inline-flex items-center justify-center gap-1.5 text-xs text-slate-400 hover:text-indigo-300 py-1.5 transition"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${resending ? 'animate-spin' : ''}`} />
+              <span>Kodu yeniden gönder</span>
+            </button>
+          </form>
+        )}
+
+        {/* ŞİFREMİ UNUTTUM (3/3: YENİ ŞİFRE + TEKRARI) */}
+        {authMode === 'reset' && (
+          <form onSubmit={handleResetSubmit} className="space-y-4">
+            <button
+              type="button"
+              onClick={() => switchMode('verify_reset')}
+              className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Kod ekranına dön</span>
+            </button>
+
+            <div>
+              <div className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 mb-1">Adım 2 / 2</div>
+              <h2 className="text-lg font-bold text-white">Yeni Şifre Belirle</h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Kodun doğrulandı. Hesabın için yeni bir şifre belirle ve onayla.
+              </p>
             </div>
 
             <div>
@@ -338,21 +436,47 @@ export default function AuthScreen({ onAuthSuccess }) {
                 />
               </div>
               {newPassword.length > 0 && (
-                <div className="mt-2 grid grid-cols-4 gap-1.5">
-                  {[1, 2, 3, 4].map((bar) => (
-                    <div
-                      key={bar}
-                      className={`h-1 rounded-full ${bar <= strength.score ? strength.color : 'bg-slate-800'}`}
-                    />
-                  ))}
+                <div className="mt-2 space-y-1">
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[1, 2, 3, 4].map((bar) => (
+                      <div
+                        key={bar}
+                        className={`h-1 rounded-full ${bar <= strength.score ? strength.color : 'bg-slate-800'}`}
+                      />
+                    ))}
+                  </div>
+                  <div className="text-right text-[11px] font-medium text-slate-400">{strength.label}</div>
                 </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-1.5">Yeni Şifre Tekrarı</label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Yeni şifreni tekrar gir"
+                  className={`w-full bg-[#0b0d12] border rounded-xl py-2.5 pl-10 pr-4 text-sm text-white outline-none ${
+                    confirmPassword.length > 0 && confirmPassword !== newPassword
+                      ? 'border-rose-500/70 focus:border-rose-500'
+                      : 'border-white/10 focus:border-indigo-500'
+                  }`}
+                />
+              </div>
+              {confirmPassword.length > 0 && confirmPassword !== newPassword && (
+                <p className="text-[11px] text-rose-400 mt-1">Şifreler eşleşmiyor.</p>
               )}
             </div>
 
             <button
               type="submit"
-              disabled={loading || code.length !== 6}
-              className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold py-3 rounded-xl flex items-center justify-center gap-2 transition"
+              disabled={loading || newPassword.length < 6 || newPassword !== confirmPassword}
+              className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold py-3 rounded-xl flex items-center justify-center gap-2 transition"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : (
                 <>
