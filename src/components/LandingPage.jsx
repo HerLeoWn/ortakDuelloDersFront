@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 
 // .exe indirme bağlantını buradan tek satırda güncelleyebilirsin (ör: GitHub Releases linki)
-const DOWNLOAD_URL = 'https://github.com/HerLeoWn/ortakDuelloDersFront/releases/latest';
+const DOWNLOAD_URL = 'https://github.com/HerLeoWn/ortakDuelloDersFront/releases/latest/download/Lumen-Setup.exe';
 const APP_VERSION = 'v1.0.0';
 
 const FEATURES = [
@@ -116,8 +116,7 @@ export default function LandingPage({ onOpenAuth }) {
           <div className="mt-9 flex flex-col sm:flex-row items-center justify-center gap-3">
             <a
               href={DOWNLOAD_URL}
-              target="_blank"
-              rel="noreferrer"
+              download="Lumen-Setup.exe"
               className="w-full sm:w-auto px-7 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold flex items-center justify-center gap-2.5 transition shadow-xl shadow-indigo-600/25"
             >
               <Download className="w-4 h-4" />
