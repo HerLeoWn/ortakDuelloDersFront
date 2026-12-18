@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ChevronRight, CheckCircle2, Circle, BookOpen, ArrowLeft,
   RefreshCw, Plus, Trash2, Layers, List, Map
@@ -13,7 +13,9 @@ export default function RoadmapView({
   onToggleTopic,
   onAddTopic,
   onDeleteTopic,
-  onChangeExam
+  onChangeExam,
+  initialSubject,
+  onClearInitialSubject
 }) {
   const groupedByCategory = useMemo(() => {
     return (roadmap || []).reduce((acc, course) => {
@@ -29,6 +31,15 @@ export default function RoadmapView({
   const [selectedCourseId, setSelectedCourseId] = useState(null);
   const [viewMode, setViewMode] = useState('station'); // 'station' | 'list'
   const [newTopicTitle, setNewTopicTitle] = useState('');
+
+  useEffect(() => {
+    if (!initialSubject) return;
+    const match = (roadmap || []).find((c) =>
+      (c.subject || '').toLowerCase() === initialSubject.toLowerCase()
+    );
+    if (match) setSelectedCourseId(match.id);
+    onClearInitialSubject?.();
+  }, [initialSubject, roadmap]);
 
   const selectedCourse = useMemo(
     () => (roadmap || []).find((c) => c.id === selectedCourseId) || null,

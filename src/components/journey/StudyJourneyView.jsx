@@ -8,8 +8,9 @@ import {
 import StudyWizard from './StudyWizard';
 import CelebrationModal from './CelebrationModal';
 import {
-  Flame, CalendarDays, Trophy, CheckCircle2, Circle, Coffee,
-  Settings2, Star, Clock, Sparkles, Award, Compass, RefreshCw
+  Flame, CalendarDays, Check, Coffee, Settings2,
+  Clock, Sparkles, Award, RefreshCw, BookOpen,
+  Zap, ArrowRight, Circle, CheckCircle2, ChevronRight
 } from 'lucide-react';
 
 const BADGE_RULES = [
@@ -19,11 +20,13 @@ const BADGE_RULES = [
   { id: 'full_week', label: 'Eksiksiz Hafta', minDays: 6 }
 ];
 
-// Kıvrımlı haftalık patika için X koordinatları (%)
-const X_PATTERN = [50, 74, 50, 26];
-const STEP_Y = 122;
-
-export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicStatus }) {
+export default function StudyJourneyView({
+  currentUser,
+  onNotify,
+  onSyncTopicStatus,
+  onOpenSubject,
+  onStartQuickMock
+}) {
   const userId = currentUser?.id;
   const [journey, setJourney] = useState(() => loadJourneyState(userId));
   const [editing, setEditing] = useState(false);
@@ -49,7 +52,7 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
     persist(next);
     setEditing(false);
     setSelectedDayId(new Date().getDay());
-    onNotify?.('Kişisel çalışma yolculuğun oluşturuldu.');
+    onNotify?.('Kişisel çalışma planın oluşturuldu.');
   };
 
   const completedDaysCount = useMemo(() => {
@@ -100,6 +103,55 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
     });
     persist({ ...journey, weekPlan: nextWeekPlan });
     onNotify?.(`Görev "${pick.subject}" olarak değiştirildi.`);
+  };
+
+  const postponeDayTasks = (dayId) => {
+    if (!journey?.weekPlan) return;
+    const list = journey.weekPlan;
+    const fromIdx = list.findIndex((d) => d.dayId === dayId);
+    if (fromIdx === -1) return;
+
+    const pending = list[fromIdx].tasks.filter((t) => !t.completed);
+    if (pending.length === 0) {
+      onNotify?.('Kaydırılacak bekleyen görev yok.');
+      return;
+    }
+
+    // Bir sonraki çalışma gününü bul (tatil günlerini atla)
+    let targetIdx = -1;
+    for (let step = 1; step < list.length; step++) {
+      const idx = (fromIdx + step) % list.length;
+      if (!list[idx].isOffDay) {
+        targetIdx = idx;
+        break;
+      }
+    }
+    if (targetIdx === -1 || targetIdx === fromIdx) {
+      onNotify?.('Kaydırılacak başka çalışma günü bulunamadı.');
+      return;
+    }
+
+    const movedIds = new Set(pending.map((t) => t.id));
+    const nextWeekPlan = list.map((day, idx) => {
+      if (idx === fromIdx) {
+        const remaining = day.tasks.filter((t) => !movedIds.has(t.id));
+        const totalHours = Number(remaining.reduce((s, t) => s + (Number(t.hours) || 0), 0).toFixed(1));
+        return { ...day, tasks: remaining, totalHours };
+      }
+      if (idx === targetIdx) {
+        const merged = [
+          ...day.tasks,
+          ...pending.map((t) => ({ ...t, id: `${t.id}-m${Date.now().toString(36).slice(-3)}` }))
+        ];
+        const totalHours = Number(merged.reduce((s, t) => s + (Number(t.hours) || 0), 0).toFixed(1));
+        return { ...day, tasks: merged, totalHours };
+      }
+      return day;
+    });
+
+    persist({ ...journey, weekPlan: nextWeekPlan });
+    setSelectedDayId(list[targetIdx].dayId);
+    onNotify?.(`${pending.length} görev ${list[targetIdx].label} gününe kaydırıldı.`);
   };
 
   const toggleTask = (dayId, taskId) => {
@@ -171,28 +223,11 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
   const selectedDay =
     journey.weekPlan.find((d) => d.dayId === selectedDayId) || journey.weekPlan[0];
   const todayId = new Date().getDay();
-
-  // Kıvrımlı SVG yolu hesaplama
-  const nodes = journey.weekPlan.map((day, idx) => ({
-    day,
-    idx,
-    x: X_PATTERN[idx % X_PATTERN.length],
-    y: 58 + idx * STEP_Y
-  }));
-  const pathHeight = Math.max(220, nodes.length * STEP_Y + 24);
-  const curveD = nodes.reduce((acc, node, i) => {
-    if (i === 0) return `M ${node.x * 3.2} ${node.y}`;
-    const prev = nodes[i - 1];
-    const x1 = prev.x * 3.2;
-    const y1 = prev.y;
-    const x2 = node.x * 3.2;
-    const y2 = node.y;
-    const midY = (y1 + y2) / 2;
-    return `${acc} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
-  }, '');
+  const hasPendingInSelected =
+    !selectedDay.isOffDay && selectedDay.tasks.some((t) => !t.completed);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-5">
       {celebration && (
         <CelebrationModal
           dayLabel={celebration.dayLabel}
@@ -202,258 +237,268 @@ export default function StudyJourneyView({ currentUser, onNotify, onSyncTopicSta
         />
       )}
 
-      {/* Üst Bilgi Paneli */}
-      <div className="bg-[#161920] border border-white/10 rounded-[28px] p-5 bg-gradient-to-r from-indigo-500/10 via-transparent to-emerald-500/10 flex flex-wrap items-center justify-between gap-4">
+      {/* Üst Özet Barı */}
+      <div className="bg-[#12151c] border border-white/[0.08] rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="bg-indigo-500/15 border border-indigo-400/30 rounded-2xl px-4 py-2.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-bold text-indigo-300 uppercase">
-              <CalendarDays className="w-3.5 h-3.5" />
-              <span>{currentUser?.exam || 'Sınav'} Sayacı</span>
+          <div className="bg-[#0b0d12] border border-white/[0.07] rounded-xl px-4 py-2.5">
+            <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-slate-400">
+              <CalendarDays className="w-3.5 h-3.5 text-indigo-400" />
+              <span>{currentUser?.exam || 'Sınav'}</span>
             </div>
-            <div className="text-lg font-bold text-white leading-tight">
-              {daysLeft !== null ? `${daysLeft} Gün Kaldı` : 'Tarih Yok'}
+            <div className="text-base font-semibold text-white mt-0.5">
+              {daysLeft !== null ? `${daysLeft} gün kaldı` : 'Tarih yok'}
             </div>
-            <div className="text-[10px] text-slate-400">{formatDateTR(journey.examDate)}</div>
+            <div className="text-[10px] text-slate-500">{formatDateTR(journey.examDate)}</div>
           </div>
 
-          <div className="bg-amber-500/10 border border-amber-400/30 rounded-2xl px-4 py-2.5 text-center">
-            <div className="flex items-center gap-1 text-amber-400 font-bold text-base">
-              <Flame className="w-4 h-4" />
+          <div className="bg-[#0b0d12] border border-white/[0.07] rounded-xl px-4 py-2.5 min-w-[78px]">
+            <div className="text-[10px] font-mono uppercase text-slate-400">Seri</div>
+            <div className="flex items-center gap-1 text-base font-semibold text-amber-300 mt-0.5">
+              <Flame className="w-3.5 h-3.5" />
               <span>{journey.streak || 0}</span>
             </div>
-            <div className="text-[10px] text-slate-400">Seri</div>
           </div>
 
-          <div className="bg-emerald-500/10 border border-emerald-400/30 rounded-2xl px-4 py-2.5 text-center">
-            <div className="flex items-center gap-1 text-emerald-400 font-bold text-base">
-              <Sparkles className="w-4 h-4" />
-              <span>{journey.xp || 0} XP</span>
+          <div className="bg-[#0b0d12] border border-white/[0.07] rounded-xl px-4 py-2.5 min-w-[92px]">
+            <div className="text-[10px] font-mono uppercase text-slate-400">Puan</div>
+            <div className="flex items-center gap-1 text-base font-semibold text-emerald-300 mt-0.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{journey.xp || 0}</span>
             </div>
-            <div className="text-[10px] text-slate-400">{completedDaysCount} Gün Bitti</div>
+          </div>
+
+          <div className="bg-[#0b0d12] border border-white/[0.07] rounded-xl px-4 py-2.5 min-w-[92px]">
+            <div className="text-[10px] font-mono uppercase text-slate-400">Haftalık</div>
+            <div className="text-base font-semibold text-slate-200 mt-0.5 font-mono">
+              {journey.weeklyHours} sa
+            </div>
           </div>
         </div>
 
         <button
           type="button"
           onClick={() => setEditing(true)}
-          className="inline-flex items-center gap-1.5 text-xs font-bold bg-slate-900 hover:bg-slate-800 border border-slate-700 border-b-[3px] border-b-slate-950 active:translate-y-0.5 text-slate-200 px-4 py-2.5 rounded-xl transition"
+          className="inline-flex items-center gap-1.5 text-xs font-medium bg-white text-slate-950 hover:bg-slate-200 px-3.5 py-2 rounded-lg transition"
         >
           <Settings2 className="w-3.5 h-3.5" />
           <span>Planı Düzenle</span>
         </button>
       </div>
 
-      {/* Rozetler Şeridi */}
-      <div className="bg-[#161920] border border-slate-800 rounded-2xl px-5 py-3 flex flex-wrap items-center gap-2.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-300 mr-1">
-          <Award className="w-4 h-4 text-amber-400" />
-          Rozetler:
+      {/* İnce Rozet Şeridi */}
+      <div className="flex flex-wrap items-center gap-2 px-1">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase text-slate-500 mr-1">
+          <Award className="w-3.5 h-3.5 text-amber-400" />
+          Rozetler
         </span>
         {BADGE_RULES.map((b) => {
           const earned = (journey.badges || []).includes(b.label);
           return (
             <span
               key={b.id}
-              className={`text-[11px] font-semibold px-3 py-1 rounded-full border ${
+              className={`text-[11px] font-medium px-2.5 py-0.5 rounded-md border ${
                 earned
-                  ? 'bg-amber-500/15 border-amber-400/40 text-amber-300'
-                  : 'bg-slate-900 border-slate-800 text-slate-600'
+                  ? 'bg-amber-500/10 border-amber-400/30 text-amber-200'
+                  : 'bg-transparent border-white/[0.06] text-slate-600'
               }`}
             >
-              {earned ? '★ ' : ''}{b.label}
+              {b.label}
             </span>
           );
         })}
       </div>
 
-      {/* Ana Alan: Kıvrımlı Haftalık Patika + Seçili Günün Görev Kartı */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-        {/* Kıvrımlı Haftalık Çalışma Patikası */}
-        <div className="md:col-span-5 bg-[#161920] border border-white/10 rounded-[28px] p-5 flex flex-col items-center">
-          <div className="w-full mb-2 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 px-4 py-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Compass className="w-4 h-4 text-indigo-300 shrink-0" />
-              <span className="text-xs font-bold text-white">Haftalık Patikan</span>
-            </div>
-            <span className="text-[11px] font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/25 px-2 py-0.5 rounded-full">
-              {journey.weeklyHours} sa
-            </span>
+      {/* Ana Grid: Dikey Haftalık Timeline + Günlük Görev Kartı */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+        {/* Sol: Haftalık Dikey Timeline */}
+        <div className="md:col-span-5 bg-[#12151c] border border-white/[0.08] rounded-2xl p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
+            <span className="text-xs font-semibold text-white">Haftalık Akış</span>
+            <span className="text-[11px] font-mono text-slate-400">{completedDaysCount} gün bitti</span>
           </div>
 
-          <div className="relative mx-auto w-full max-w-[320px]" style={{ height: pathHeight }}>
-            {nodes.length > 1 && (
-              <svg
-                viewBox={`0 0 320 ${pathHeight}`}
-                className="absolute inset-0 w-full h-full pointer-events-none"
-                preserveAspectRatio="none"
-              >
-                <path
-                  d={curveD}
-                  fill="none"
-                  stroke="rgba(99, 102, 241, 0.14)"
-                  strokeWidth="12"
-                  strokeLinecap="round"
-                />
-                <path
-                  d={curveD}
-                  fill="none"
-                  stroke="rgba(148, 163, 184, 0.35)"
-                  strokeWidth="4"
-                  strokeDasharray="8 10"
-                  strokeLinecap="round"
-                />
-              </svg>
-            )}
+          <div className="relative pl-1">
+            <div className="absolute left-[15px] top-4 bottom-4 w-px bg-gradient-to-b from-white/15 via-white/10 to-transparent pointer-events-none" />
 
-            {nodes.map(({ day, x, y }) => {
-              const allDone = !day.isOffDay && day.tasks.length > 0 && day.tasks.every((t) => t.completed);
-              const isSelected = day.dayId === selectedDay?.dayId;
-              const isToday = day.dayId === todayId;
+            <div className="space-y-2">
+              {journey.weekPlan.map((day) => {
+                const allDone = !day.isOffDay && day.tasks.length > 0 && day.tasks.every((t) => t.completed);
+                const doneTasks = day.tasks.filter((t) => t.completed).length;
+                const isSelected = day.dayId === selectedDay?.dayId;
+                const isToday = day.dayId === todayId;
 
-              return (
-                <div
-                  key={day.dayId}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
-                  style={{ left: `${x}%`, top: `${y}px` }}
-                >
-                  <div className="relative">
-                    {isToday && !allDone && (
-                      <span className="absolute -inset-2 rounded-full bg-indigo-500/25 animate-ping pointer-events-none" />
-                    )}
+                return (
+                  <div key={day.dayId} className="relative flex items-center gap-3 group">
+                    <div
+                      className={`relative z-10 w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition ${
+                        allDone
+                          ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                          : day.isOffDay
+                          ? 'bg-amber-500/10 border-amber-400/30 text-amber-300'
+                          : isSelected
+                          ? 'bg-indigo-500/20 border-indigo-400/60 text-indigo-200 ring-4 ring-indigo-500/10'
+                          : 'bg-[#0b0d12] border-white/10 text-slate-400'
+                      }`}
+                    >
+                      {allDone ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : day.isOffDay ? (
+                        <Coffee className="w-3.5 h-3.5" />
+                      ) : (
+                        <span className="text-[10px] font-mono font-semibold">{day.short}</span>
+                      )}
+                    </div>
 
                     <button
                       type="button"
                       onClick={() => setSelectedDayId(day.dayId)}
-                      className={`relative w-[64px] h-[64px] rounded-full flex items-center justify-center transition-all duration-150 hover:-translate-y-0.5 active:translate-y-1 active:border-b-2 ${
-                        allDone
-                          ? 'bg-gradient-to-b from-emerald-400 to-emerald-500 border-b-[6px] border-emerald-700 text-white shadow-lg shadow-emerald-950/60'
-                          : day.isOffDay
-                          ? 'bg-gradient-to-b from-amber-400/25 to-amber-500/20 border-b-[6px] border-amber-700/60 text-amber-200'
-                          : isSelected
-                          ? 'bg-gradient-to-b from-indigo-400 to-indigo-600 border-b-[6px] border-indigo-800 text-white scale-105 shadow-lg shadow-indigo-950/70'
-                          : 'bg-gradient-to-b from-slate-700 to-slate-800 border-b-[6px] border-slate-950 text-slate-200 hover:from-slate-600 hover:to-slate-700 shadow-lg shadow-black/40'
+                      className={`flex-1 px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-left transition ${
+                        isSelected
+                          ? 'bg-white/[0.06] border-white/20 text-white'
+                          : 'bg-[#0b0d12] border-white/[0.06] text-slate-300 hover:border-white/15 hover:text-white'
                       }`}
                     >
-                      <span className="absolute top-1.5 w-9 h-2.5 rounded-full bg-white/25 pointer-events-none" />
-                      {allDone ? (
-                        <Star className="w-7 h-7 fill-amber-200 text-amber-100 drop-shadow" />
-                      ) : day.isOffDay ? (
-                        <Coffee className="w-6 h-6" />
-                      ) : (
-                        <span className="text-xs font-black tracking-tight">{day.short}</span>
-                      )}
+                      <div>
+                        <div className="text-xs font-medium flex items-center gap-1.5">
+                          <span>{day.label}</span>
+                          {isToday && (
+                            <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300">
+                              Bugün
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          {day.isOffDay
+                            ? 'Dinlenme günü'
+                            : day.tasks.length === 0
+                            ? 'Görev yok'
+                            : `${doneTasks}/${day.tasks.length} görev • ${day.totalHours} sa`}
+                        </div>
+                      </div>
+                      <ChevronRight className={`w-3.5 h-3.5 transition ${isSelected ? 'text-white' : 'text-slate-600'}`} />
                     </button>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setSelectedDayId(day.dayId)}
-                    className={`mt-2 px-2.5 py-0.5 rounded-xl text-[11px] font-semibold border transition whitespace-nowrap ${
-                      allDone
-                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
-                        : isSelected
-                        ? 'bg-indigo-500/15 border-indigo-500/35 text-indigo-100'
-                        : day.isOffDay
-                        ? 'bg-amber-500/10 border-amber-500/20 text-amber-200'
-                        : 'bg-slate-900/90 border-slate-800 text-slate-300'
-                    }`}
-                  >
-                    {day.label} {isToday ? '• Bugün' : ''}
-                  </button>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        {/* Seçili Günün Görev Kartı */}
-        <div className="md:col-span-7 bg-[#161920] border border-white/10 rounded-[28px] p-6 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+        {/* Sağ: Seçili Günün Görev Kartı */}
+        <div className="md:col-span-7 bg-[#12151c] border border-white/[0.08] rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3.5">
             <div>
-              <span className="text-[11px] font-bold text-indigo-300 uppercase tracking-wider">
-                {selectedDay.dayId === todayId ? 'Bugünkü Görevler' : 'Seçili Gün'}
-              </span>
-              <h3 className="text-xl font-bold text-white">{selectedDay.label}</h3>
+              <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                {selectedDay.dayId === todayId ? 'Bugünkü Plan' : 'Seçili Gün'}
+              </div>
+              <h3 className="text-lg font-semibold text-white">{selectedDay.label}</h3>
             </div>
-            <div className="inline-flex items-center gap-1.5 text-xs font-bold bg-slate-900 border border-slate-700 text-slate-200 px-3 py-1.5 rounded-xl">
-              <Clock className="w-3.5 h-3.5 text-emerald-400" />
-              <span>{selectedDay.isOffDay ? 'Tatil' : `${selectedDay.totalHours} Saat`}</span>
+
+            <div className="flex items-center gap-2">
+              {hasPendingInSelected && (
+                <button
+                  type="button"
+                  onClick={() => postponeDayTasks(selectedDay.dayId)}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-medium bg-[#0b0d12] hover:bg-amber-500/10 border border-white/10 hover:border-amber-400/40 text-slate-300 hover:text-amber-200 px-3 py-1.5 rounded-lg transition"
+                >
+                  <ArrowRight className="w-3 h-3" />
+                  <span>Kaydır</span>
+                </button>
+              )}
+              <span className="inline-flex items-center gap-1 text-[11px] font-mono bg-[#0b0d12] border border-white/[0.07] text-slate-300 px-2.5 py-1.5 rounded-lg">
+                <Clock className="w-3 h-3 text-emerald-400" />
+                {selectedDay.isOffDay ? 'Tatil' : `${selectedDay.totalHours} sa`}
+              </span>
             </div>
           </div>
 
           {selectedDay.isOffDay ? (
-            <div className="py-10 text-center space-y-2">
-              <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
-                <Coffee className="w-8 h-8 text-amber-300" />
-              </div>
-              <h4 className="text-sm font-bold text-white pt-1">Bugün Dinlenme Günün</h4>
-              <p className="text-xs text-slate-400 max-w-xs mx-auto">
-                Zihnini dinlendirmek de çalışmanın parçası. İstersen diğer günlere tıklayıp ön hazırlık yapabilirsin.
+            <div className="py-12 text-center space-y-2 border border-dashed border-white/[0.08] rounded-xl">
+              <Coffee className="w-7 h-7 text-amber-300/80 mx-auto" />
+              <div className="text-sm font-medium text-white">Dinlenme Günü</div>
+              <p className="text-xs text-slate-500 max-w-xs mx-auto">
+                Bugün ara veriyorsun. İstersen soldan diğer günleri seçip görevleri önceden görebilirsin.
               </p>
             </div>
           ) : selectedDay.tasks.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-500">
-              Bu gün için görev bulunmuyor. Yol haritanda konu eklendiğinde planı düzenleyip yenileyebilirsin.
+            <div className="py-12 text-center text-xs text-slate-500 border border-dashed border-white/[0.08] rounded-xl">
+              Bu gün için bekleyen görev kalmadı.
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               {selectedDay.tasks.map((task) => (
-                <button
+                <div
                   key={task.id}
-                  type="button"
-                  onClick={() => toggleTask(selectedDay.dayId, task.id)}
-                  className={`w-full text-left p-4 rounded-2xl border-2 border-b-[4px] flex items-start justify-between gap-3 transition active:translate-y-0.5 ${
+                  className={`p-4 rounded-xl border transition space-y-3 ${
                     task.completed
-                      ? 'bg-emerald-950/30 border-emerald-500/40 border-b-emerald-700/60'
-                      : 'bg-slate-900/90 border-slate-800 border-b-slate-950 hover:border-indigo-500/50'
+                      ? 'bg-white/[0.02] border-emerald-500/20'
+                      : 'bg-[#0b0d12] border-white/[0.07] hover:border-white/15'
                   }`}
                 >
-                  <div className="flex items-start gap-3">
-                    {task.completed ? (
-                      <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-                    ) : (
-                      <Circle className="w-5 h-5 text-slate-600 shrink-0 mt-0.5" />
-                    )}
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className={`text-sm font-bold ${task.completed ? 'line-through text-emerald-300' : 'text-white'}`}>
-                          {task.subject}
-                        </span>
-                        {task.isPriority && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300">
-                            Öncelikli
+                  <div className="flex items-start justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleTask(selectedDay.dayId, task.id)}
+                      className="flex items-start gap-3 text-left flex-1 min-w-0"
+                    >
+                      {task.completed ? (
+                        <CheckCircle2 className="w-4.5 h-4.5 text-emerald-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <Circle className="w-4.5 h-4.5 text-slate-600 shrink-0 mt-0.5" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`text-sm font-medium ${task.completed ? 'line-through text-slate-500' : 'text-white'}`}>
+                            {task.subject}
                           </span>
-                        )}
+                          {task.isPriority && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-400/20">
+                              Öncelik
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-400 mt-0.5 truncate">{task.topicTitle}</p>
                       </div>
-                      <p className="text-xs text-slate-400 mt-1">{task.topicTitle}</p>
-                    </div>
-                  </div>
+                    </button>
 
-                  <div className="flex flex-col items-end gap-1.5 shrink-0">
-                    <span className="text-xs font-bold text-indigo-200 bg-indigo-500/15 border border-indigo-400/30 px-2.5 py-1 rounded-xl">
+                    <span className="text-[11px] font-mono text-slate-300 bg-white/[0.04] border border-white/[0.07] px-2 py-0.5 rounded-md shrink-0">
                       {task.hours} sa
                     </span>
+                  </div>
+
+                  {/* Direkt Aksiyon Köprüsü */}
+                  <div className="flex flex-wrap items-center gap-1.5 pl-7">
+                    <button
+                      type="button"
+                      onClick={() => onOpenSubject?.(task.subject)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-slate-200 transition"
+                    >
+                      <BookOpen className="w-3 h-3 text-indigo-300" />
+                      <span>Konuyu Aç</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onStartQuickMock?.(task.subject)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-indigo-500/15 border border-white/[0.08] hover:border-indigo-400/35 text-slate-200 transition"
+                    >
+                      <Zap className="w-3 h-3 text-amber-300" />
+                      <span>10 Soru Çöz</span>
+                    </button>
+
                     {!task.completed && (
-                      <span
-                        role="button"
-                        tabIndex={0}
+                      <button
+                        type="button"
                         onClick={(e) => swapTaskTopic(e, selectedDay.dayId, task.id, task.subject)}
-                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400 hover:text-amber-300"
+                        className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/[0.05] transition ml-auto"
                       >
                         <RefreshCw className="w-3 h-3" />
-                        Değiştir
-                      </span>
+                        <span>Değiştir</span>
+                      </button>
                     )}
                   </div>
-                </button>
+                </div>
               ))}
-            </div>
-          )}
-
-          {!selectedDay.isOffDay && selectedDay.tasks.length > 0 && selectedDay.tasks.every((t) => t.completed) && (
-            <div className="flex items-center justify-center gap-2 text-xs font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-3">
-              <Trophy className="w-4 h-4 text-amber-300" />
-              <span>Bu günün tüm görevleri tamamlandı!</span>
             </div>
           )}
         </div>

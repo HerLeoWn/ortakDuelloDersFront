@@ -36,7 +36,7 @@ function renderFormattedText(text) {
   });
 }
 
-export default function MockExamsView({ currentUser, onNotify }) {
+export default function MockExamsView({ currentUser, onNotify, initialSubject, onClearInitialSubject }) {
   const subjectOptions = useMemo(() => {
     const set = new Set(getPresetSubjects(currentUser?.exam, currentUser?.track));
     (currentUser?.roadmap || []).forEach((c) => {
@@ -79,6 +79,16 @@ export default function MockExamsView({ currentUser, onNotify }) {
   };
 
   useEffect(() => { loadExams(); }, [currentUser?.id]);
+
+  useEffect(() => {
+    if (!initialSubject) return;
+    const q = initialSubject.toLowerCase();
+    const match = subjectOptions.find((o) => o.toLowerCase().includes(q));
+    if (match) setSelectedSubject(match);
+    setAiCount(10);
+    setTab('list');
+    onClearInitialSubject?.();
+  }, [initialSubject, subjectOptions]);
 
   useEffect(() => {
     if (tab !== 'ai_exam' || timeLeft <= 0) {

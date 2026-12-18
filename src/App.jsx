@@ -26,6 +26,19 @@ export default function App() {
   const [soundOn, setSoundOn] = useState(isSoundEnabled());
   const [currentUser, setCurrentUser] = useState(null);
 
+    const [quickRoadmapSubject, setQuickRoadmapSubject] = useState(null);
+  const [quickMockSubject, setQuickMockSubject] = useState(null);
+
+  const handleOpenSubjectFromJourney = (subject) => {
+    setQuickRoadmapSubject(subject);
+    setActiveTab('roadmap');
+  };
+
+  const handleQuickMockFromJourney = (subject) => {
+    setQuickMockSubject(subject);
+    setActiveTab('mock_exams');
+  };
+
   const handleSyncTopicFromJourney = (topicId, nextStatus) => {
     setCurrentUser((prev) => {
       if (!prev || !Array.isArray(prev.roadmap)) return prev;
@@ -243,9 +256,9 @@ export default function App() {
         <div className="flex-1 p-4 md:p-8">
           {activeTab === 'arena' && <CoStudyArena currentUser={currentUser} friends={friends} onlineUserIds={onlineUserIds} incomingInvite={incomingInvite} recoveredRoom={recoveredRoom} onClearRecoveredRoom={() => setRecoveredRoom(null)} onClearInvite={() => setIncomingInvite(null)} onNavigateFriends={() => setActiveTab('friends')} onNotify={showToast} />}
           {activeTab === 'focus' && <FocusRoom currentUser={currentUser} friends={friends} onNotify={showToast} soundEnabled={soundOn} onToggleSound={toggleSound} />}
-          {activeTab === 'mock_exams' && <MockExamsView currentUser={currentUser} onNotify={showToast} />}
+          {activeTab === 'mock_exams' && <MockExamsView currentUser={currentUser} onNotify={showToast} initialSubject={quickMockSubject} onClearInitialSubject={() => setQuickMockSubject(null)} />}
           {activeTab === 'analytics' && <NetAnalyticsView currentUser={currentUser} />}
-          {activeTab === 'journey' && <StudyJourneyView currentUser={currentUser} onNotify={showToast} onSyncTopicStatus={handleSyncTopicFromJourney} />}
+          {activeTab === 'journey' && <StudyJourneyView currentUser={currentUser} onNotify={showToast} onSyncTopicStatus={handleSyncTopicFromJourney} onOpenSubject={handleOpenSubjectFromJourney} onStartQuickMock={handleQuickMockFromJourney} />}
           {activeTab === 'roadmap' && <RoadmapView exam={currentUser.exam} track={currentUser.track} roadmap={currentUser.roadmap || []} onToggleTopic={handleToggleTopic} onAddTopic={handleAddTopic} onDeleteTopic={handleDeleteTopic} onChangeExam={() => setFlowStep('onboarding')} />}
           {activeTab === 'notes' && <NotesView userId={currentUser.id} />}
           {activeTab === 'friends' && <FriendManager currentUser={currentUser} friends={friends} incomingRequests={incomingRequests} outgoingRequests={outgoingRequests} onlineUserIds={onlineUserIds} onRefreshFriends={() => fetchFriendsData(currentUser.id)} onNotify={showToast} />}
