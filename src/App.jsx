@@ -45,8 +45,8 @@ export default function App() {
   const [splashLeaving, setSplashLeaving] = useState(false);
 
   useEffect(() => {
-    const t1 = setTimeout(() => setSplashLeaving(true), 1200);
-    const t2 = setTimeout(() => setShowSplash(false), 1750);
+    const t1 = setTimeout(() => setSplashLeaving(true), 1900);
+    const t2 = setTimeout(() => setShowSplash(false), 2600);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, []);
 
@@ -194,7 +194,8 @@ export default function App() {
 
 
   const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
-  const isNotFoundRoute = currentPath !== '/' && currentPath !== '/index.html';
+  const isFileProtocol = typeof window !== 'undefined' && window.location.protocol === 'file:';
+  const isNotFoundRoute = !isFileProtocol && currentPath !== '/' && currentPath !== '/index.html';
 
   if (isNotFoundRoute) {
     return (
