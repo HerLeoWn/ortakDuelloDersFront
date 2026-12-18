@@ -192,6 +192,24 @@ export default function App() {
     { id: 'profile', label: 'Profilim & Modum', shortLabel: 'Profil', Icon: UserCircle },
   ];
 
+
+  const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
+  const isNotFoundRoute = currentPath !== '/' && currentPath !== '/index.html';
+
+  if (isNotFoundRoute) {
+    return (
+      <div className="min-h-screen bg-[#0b0d12] flex items-center justify-center">
+        <ErrorScreen
+          code={404}
+          onGoHome={() => {
+            window.history.pushState({}, '', '/');
+            window.location.reload();
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#0f1115] text-slate-200 flex flex-col md:flex-row">
       {showSplash && <SplashScreen message="Çalışma alanın hazırlanıyor..." leaving={splashLeaving} />}
