@@ -96,11 +96,17 @@ export function generateWeeklyStudyPlan({
   const cursorBySubject = {};
   subjectKeys.forEach((s) => { cursorBySubject[s] = 0; });
 
+  // Planı oluşturulan günden (bugünden) başlayarak konuları sırayla dağıt
+  const todayId = new Date().getDay();
+  const startIdx = Math.max(0, WEEK_DAYS.findIndex((d) => d.id === todayId));
+  const rotatedDays = [...WEEK_DAYS.slice(startIdx), ...WEEK_DAYS.slice(0, startIdx)];
+
   let weightIdx = 0;
-  const weekPlan = WEEK_DAYS.map((day) => {
+  const generatedByDayId = {};
+  rotatedDays.forEach((day) => {
     const isOffDay = offDays.includes(day.id);
     if (isOffDay || weightedSubjects.length === 0) {
-      return {
+      generatedByDayId[day.id] = {
         dayId: day.id,
         short: day.short,
         label: day.label,
@@ -108,6 +114,7 @@ export function generateWeeklyStudyPlan({
         totalHours: isOffDay ? 0 : dailyHours,
         tasks: []
       };
+      return;
     }
 
     const picked = [];
@@ -145,7 +152,7 @@ export function generateWeeklyStudyPlan({
       };
     });
 
-    return {
+    generatedByDayId[day.id] = {
       dayId: day.id,
       short: day.short,
       label: day.label,
@@ -154,6 +161,9 @@ export function generateWeeklyStudyPlan({
       tasks
     };
   });
+
+  // Arayüzde haftalık görünümü Pzt -> Paz düzeninde koru
+  const weekPlan = WEEK_DAYS.map((d) => generatedByDayId[d.id]);
 
   return {
     createdAt: new Date().toISOString(),
