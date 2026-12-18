@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { socket, apiRequest } from './services/socket';
 import AuthScreen from './components/AuthScreen';
+import LandingPage from './components/LandingPage';
 import ExamOnboarding from './components/ExamOnboarding';
 import RoadmapView from './components/RoadmapView';
 import UserProfile from './components/UserProfile';
@@ -22,6 +23,9 @@ import {
 } from 'lucide-react';
 
 export default function App() {
+  const isDesktopApp = typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron');
+  const [showAuthScreen, setShowAuthScreen] = useState(isDesktopApp);
+  const [authInitialMode, setAuthInitialMode] = useState('login');
   const [flowStep, setFlowStep] = useState('auth');
   const [activeTab, setActiveTab] = useState('roadmap');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
@@ -159,7 +163,27 @@ export default function App() {
   };
 
   if (flowStep === 'auth' || !currentUser) {
-    return <AuthScreen onAuthSuccess={({ user, isNewUser }) => { setCurrentUser(user); setFlowStep(isNewUser || !user.roadmap?.length ? 'onboarding' : 'app'); }} />;
+    if (!showAuthScreen && !isDesktopApp) {
+      return (
+        <LandingPage
+          onOpenAuth={(mode = 'login') => {
+            setAuthInitialMode(mode);
+            setShowAuthScreen(true);
+          }}
+        />
+      );
+    }
+
+    return (
+      <AuthScreen
+        initialMode={authInitialMode}
+        onBackToLanding={!isDesktopApp ? () => setShowAuthScreen(false) : undefined}
+        onAuthSuccess={({ user, isNewUser }) => {
+          setCurrentUser(user);
+          setFlowStep(isNewUser || !user.roadmap?.length ? 'onboarding' : 'app');
+        }}
+      />
+    );
   }
 
   if (flowStep === 'onboarding') {
