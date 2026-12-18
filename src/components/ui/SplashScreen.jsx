@@ -1,9 +1,9 @@
 import React from 'react';
 import BrandLogo from './BrandLogo';
 
-export default function SplashScreen({ message = 'Hazırlanıyor...' }) {
+export default function SplashScreen({ message = 'Hazırlanıyor...', leaving = false }) {
   return (
-    <div className="fixed inset-0 z-[100] bg-[#0b0d12] flex flex-col items-center justify-center gap-5 select-none">
+    <div className={`fixed inset-0 z-[100] bg-[#0b0d12] flex flex-col items-center justify-center gap-5 select-none transition-opacity duration-500 ${leaving ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
       {/* Arka Plan Yumuşak Parlama */}
       <div className="relative flex items-center justify-center">
         <div className="absolute w-40 h-40 rounded-full bg-indigo-500/10 blur-3xl animate-pulse" />

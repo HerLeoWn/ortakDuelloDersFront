@@ -10,6 +10,8 @@ import FocusRoom from './components/FocusRoom';
 import MockExamsView from './components/MockExamsView';
 import NetAnalyticsView from './components/NetAnalyticsView';
 import StudyJourneyView from './components/journey/StudyJourneyView';
+import SplashScreen from './components/ui/SplashScreen';
+import ErrorScreen from './components/ui/ErrorScreen';
 import CoStudyArena from './components/arena/CoStudyArena';
 import { FUNNY_TITLES } from './data/roadmaps';
 import { isSoundEnabled, setSoundEnabled, playNotifyChime } from './utils/sound';
@@ -38,6 +40,15 @@ export default function App() {
     setQuickMockSubject(subject);
     setActiveTab('mock_exams');
   };
+
+  const [showSplash, setShowSplash] = useState(true);
+  const [splashLeaving, setSplashLeaving] = useState(false);
+
+  useEffect(() => {
+    const t1 = setTimeout(() => setSplashLeaving(true), 1200);
+    const t2 = setTimeout(() => setShowSplash(false), 1750);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, []);
 
   const handleSyncTopicFromJourney = (topicId, nextStatus) => {
     setCurrentUser((prev) => {
@@ -183,6 +194,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#0f1115] text-slate-200 flex flex-col md:flex-row">
+      {showSplash && <SplashScreen message="Çalışma alanın hazırlanıyor..." leaving={splashLeaving} />}
       {toast && (
         <div className="fixed top-5 right-5 z-50 bg-[#161920] border border-indigo-500/60 text-slate-100 px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2.5 text-xs font-medium">
           <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
