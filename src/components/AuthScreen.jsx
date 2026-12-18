@@ -210,8 +210,33 @@ export default function AuthScreen({ onAuthSuccess }) {
     }
   };
 
+  const loadingLabel = {
+    login: 'Giriş yapılıyor...',
+    register: 'Doğrulama kodu gönderiliyor...',
+    verify: 'E-posta doğrulanıyor...',
+    forgot: 'Sıfırlama kodu gönderiliyor...',
+    verify_reset: 'Kod doğrulanıyor...',
+    reset: 'Şifren güncelleniyor...'
+  }[authMode] || 'Yükleniyor...';
+
   return (
     <div className="min-h-screen bg-[#0b0d12] text-slate-200 flex items-center justify-center p-4">
+      {(loading || resending) && (
+        <div className="fixed inset-0 z-50 bg-[#0b0d12]/80 backdrop-blur-md flex flex-col items-center justify-center gap-4 select-none">
+          <div className="relative flex items-center justify-center">
+            <div className="absolute w-32 h-32 rounded-full bg-indigo-500/15 blur-2xl animate-pulse" />
+            <div className="absolute w-24 h-24 rounded-full bg-emerald-500/15 blur-xl animate-pulse" />
+            <BrandLogo size={84} animated />
+          </div>
+          <div className="text-center space-y-1">
+            <p className="text-sm font-medium text-white">
+              {resending ? 'Yeni kod gönderiliyor...' : loadingLabel}
+            </p>
+            <p className="text-[11px] text-slate-400">Lütfen birkaç saniye bekle</p>
+          </div>
+        </div>
+      )}
+
       <div className="w-full max-w-md bg-[#12151c] border border-white/[0.08] rounded-3xl p-7 md:p-8 shadow-2xl">
         <div className="flex items-center gap-3 mb-6">
           <BrandLogo size={42} />
