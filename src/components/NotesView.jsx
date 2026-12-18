@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { apiRequest } from '../services/socket';
+import SpacedRepetitionBox from './notes/SpacedRepetitionBox';
 import {
   BookmarkCheck, FolderOpen, ChevronDown, ChevronRight, Trash2,
   CheckCircle2, UserCheck, Search, Play, RotateCcw, ArrowLeft, Eye, XCircle
@@ -216,6 +217,7 @@ export default function NotesView({ userId }) {
             const items = groupedNotes[group];
             return (
               <div key={group} className="bg-[#161920] border border-slate-800 rounded-2xl overflow-hidden">
+      <SpacedRepetitionBox userId={userId} />
                 <div className="p-5 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-900/50 transition">
                   <button
                     type="button"
