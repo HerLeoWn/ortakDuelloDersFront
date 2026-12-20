@@ -249,6 +249,7 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
 
   const [elapsedSec, setElapsedSec] = useState(0);
   const warnedRef = useRef({});
+  const lastQuestionKeyRef = useRef("");
 
   useEffect(() => {
     const onSync = (next) => {
@@ -264,9 +265,13 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
         }, 100);
       }
       if (next?.phase === 'quiz') {
-        // Soru değişince taslak seçimi sıfırla
-        const myAns = next.quizState?.answers?.[String(currentUser?.id)];
-        if (myAns === undefined) setDraftOption(null);
+        const qKey = `${next.quizState?.topic || ""}_${next.quizState?.currentIdx ?? -1}`;
+        if (lastQuestionKeyRef.current !== qKey) {
+          lastQuestionKeyRef.current = qKey;
+          setDraftOption(null);
+        }
+      } else {
+        lastQuestionKeyRef.current = "";
       }
     };
     const onCancelled = () => {
@@ -361,11 +366,17 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
           <span className="text-xs font-semibold text-slate-300 flex items-center gap-2"><Users className="w-4 h-4 text-indigo-400" /> Davet Edilecek Arkadaşlar ({selectedInviteIds.length} seçili)</span>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {friends.filter((f) => String(f.id) !== String(currentUser.id)).map((f) => {
-              const online = onlineUserIds.includes(f.id);
+              const online = onlineUserIds.some((id) => String(id) === String(f.id));
               const picked = selectedInviteIds.includes(f.id);
               return (
                 <button key={f.id} type="button" onClick={() => setSelectedInviteIds((prev) => prev.includes(f.id) ? prev.filter((id) => id !== f.id) : [...prev, f.id])} className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs transition ${picked ? 'bg-indigo-600/20 border-indigo-500 text-white' : 'bg-slate-900 border-slate-800 text-slate-300'}`}>
-                  <span className="flex items-center gap-2"><span className={`w-2 h-2 rounded-full ${online ? 'bg-emerald-400' : 'bg-slate-600'}`} />{f.name}</span>
+                  <span className="flex items-center gap-2">
+                    <span className={`w-2.5 h-2.5 rounded-full ${online ? 'bg-emerald-400 shadow-sm shadow-emerald-400/60' : 'bg-slate-600'}`} />
+                    <span>{f.name}</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded-md ${online ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
+                      {online ? 'Çevrimiçi' : 'Çevrimdışı'}
+                    </span>
+                  </span>
                   {picked && <CheckCircle2 className="w-4 h-4 text-indigo-400" />}
                 </button>
               );
@@ -725,34 +736,60 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
     );
   }
 
-  // 8. SONUÇ & İSTATİSTİK PANELİ
-  const ranked = [...acceptedParticipants].sort((a, b) => (b.correctCount || 0) - (a.correctCount || 0));
+  // 8. SONUÇ & KONU BAZLI İSTATİSTİK PANELİ
   return (
     <div className="max-w-3xl mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-6">
       <div className="text-center space-y-2">
         <Trophy className="w-12 h-12 text-amber-400 mx-auto" />
-        <h2 className="text-2xl font-bold text-white">Grup Çalışması & Test İstatistikleri</h2>
+        <h2 className="text-2xl font-bold text-white">Konu Bazlı Performans & Tekrar Önerileri</h2>
         <p className="text-xs text-slate-400">{session.title} • {session.winningSubject}</p>
       </div>
 
-      <div className="space-y-3">
-        {ranked.map((p, idx) => {
-          const total = (p.correctCount || 0) + (p.wrongCount || 0);
-          const pct = total > 0 ? Math.round(((p.correctCount || 0) / total) * 100) : 0;
+      <div className="space-y-4">
+        {acceptedParticipants.map((p) => {
+          const entries = Object.entries(p.topicStats || {});
+          const weakTopics = entries
+            .filter(([, st]) => {
+              const total = (st.correct || 0) + (st.wrong || 0);
+              return total > 0 && (st.correct || 0) / total < 0.6;
+            })
+            .map(([topic]) => topic);
+
           return (
-            <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-4">
-              <div className="flex items-center gap-3">
-                <span className="w-7 h-7 rounded-lg bg-indigo-600/20 text-indigo-300 font-bold text-xs flex items-center justify-center">{idx + 1}</span>
-                <div>
-                  <p className="text-sm font-bold text-white">{p.name}</p>
-                  <p className="text-[11px] text-slate-400">Konu: {p.topic || '-'}</p>
+            <div key={p.id} className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+                <p className="text-sm font-bold text-white">{p.name}</p>
+                <span className="text-[11px] text-slate-400">Anlattığı konu: {p.topic || "-"}</span>
+              </div>
+
+              {entries.length === 0 ? (
+                <p className="text-xs text-slate-500">Bu oturumda çözülmüş mini test kaydı bulunamadı.</p>
+              ) : (
+                <div className="space-y-2">
+                  {entries.map(([topic, st]) => {
+                    const correct = st.correct || 0;
+                    const wrong = st.wrong || 0;
+                    const total = correct + wrong;
+                    const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+                    return (
+                      <div key={topic} className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/70 border border-slate-800/70 rounded-xl px-3.5 py-2.5 text-xs">
+                        <span className="font-semibold text-slate-200">{topic}</span>
+                        <div className="flex items-center gap-3 font-semibold">
+                          <span className="text-emerald-400">{correct} Doğru</span>
+                          <span className="text-rose-400">{wrong} Yanlış</span>
+                          <span className={`px-2 py-0.5 rounded-lg ${pct >= 60 ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}`}>%{pct}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              </div>
-              <div className="flex items-center gap-3 text-xs font-semibold">
-                <span className="text-emerald-400">{p.correctCount || 0} Doğru</span>
-                <span className="text-rose-400">{p.wrongCount || 0} Yanlış</span>
-                <span className="px-2.5 py-1 rounded-lg bg-indigo-500/20 text-indigo-300">%{pct}</span>
-              </div>
+              )}
+
+              {weakTopics.length > 0 && (
+                <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl px-3.5 py-2.5 text-xs text-amber-200">
+                  <strong>Öneri:</strong> {weakTopics.join(", ")} {weakTopics.length === 1 ? "konusuna" : "konularına"} tekrardan çalışmanı öneririm.
+                </div>
+              )}
             </div>
           );
         })}
