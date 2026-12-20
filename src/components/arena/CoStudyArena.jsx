@@ -2,9 +2,6 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { socket, apiUpload, apiRequest } from '../../services/socket';
 import CoinTossModal from './CoinTossModal';
 import DrawingCanvas from './DrawingCanvas';
-import ClassroomModePanel from './ClassroomModePanel';
-import { createClassroomSession } from '../../utils/classroomState';
-import { CLASSROOM_EVENTS, bindClassroomListeners, emitClassroomEvent } from '../../services/classroomSocket';
 import QuestionTimerBar from './QuestionTimerBar';
 import TopicSelector from '../ui/TopicSelector';
 import OcrPreviewModal from './OcrPreviewModal';
@@ -18,14 +15,6 @@ export default function CoStudyArena({
   currentUser, friends, onlineUserIds, incomingInvite,
   recoveredRoom, onClearRecoveredRoom, onClearInvite, onNavigateFriends, onNotify
 }) {
-  const [showClassroomMode, setShowClassroomMode] = useState(false);
-  const [classroomSession, setClassroomSession] = useState(() =>
-    createClassroomSession({
-      sessionId: 'default_room',
-      topic: 'Genel',
-      presenterId: null,
-    })
-  );
 
 
   const [stage, setStage] = useState('invite_topics');
@@ -39,48 +28,6 @@ export default function CoStudyArena({
   const [partnerTopic, setPartnerTopic] = useState('');
   const [topicQueue, setTopicQueue] = useState([]);
   const [activeRound, setActiveRound] = useState(0);
-
-  useEffect(() => {
-    if (!roomId) return;
-    setClassroomSession((prev) =>
-      prev.sessionId === roomId
-        ? prev
-        : createClassroomSession({
-            sessionId: roomId,
-            topic: myTopic || prev.topic || 'Genel',
-            presenterId: prev.presenterId || currentUser?.id || null,
-          })
-    );
-    emitClassroomEvent(CLASSROOM_EVENTS.JOIN, {
-      roomId,
-      userId: currentUser?.id,
-      userName: currentUser?.name || currentUser?.username || 'Katılımcı',
-      role: 'student',
-    });
-  }, [roomId, myTopic, currentUser?.id, currentUser?.name, currentUser?.username]);
-
-  useEffect(() => {
-    const unbind = bindClassroomListeners({
-      [CLASSROOM_EVENTS.STATE_SYNC]: (nextSession) => {
-        if (nextSession && typeof nextSession === 'object') {
-          setClassroomSession((prev) => ({
-            ...createClassroomSession({
-              sessionId: nextSession.sessionId || prev.sessionId || "default_room",
-              topic: nextSession.topic || prev.topic || "Genel",
-              presenterId: nextSession.presenterId ?? prev.presenterId ?? null,
-            }),
-            ...nextSession,
-            prePoolQuestions: Array.isArray(nextSession.prePoolQuestions) ? nextSession.prePoolQuestions : [],
-            questionPool: Array.isArray(nextSession.questionPool) ? nextSession.questionPool : [],
-            groupedCards: Array.isArray(nextSession.groupedCards) ? nextSession.groupedCards : [],
-            laterQueue: Array.isArray(nextSession.laterQueue) ? nextSession.laterQueue : [],
-            quizDraft: Array.isArray(nextSession.quizDraft) ? nextSession.quizDraft : [],
-          }));
-        }
-      },
-    });
-    return unbind;
-  }, []);
 
 
   const dynamicTopics = useMemo(() => {
@@ -762,8 +709,8 @@ export default function CoStudyArena({
             roomId={roomId}
             questionText={currentQuestion.text}
             questionImage={currentQuestion.imageUrl || ""}
-            canDraw={!showClassroomMode || classroomSession.presenterId === currentUser?.id}
-            focusMode={showClassroomMode}
+            canDraw={true}
+            focusMode={false}
           />
         </div>
       )}

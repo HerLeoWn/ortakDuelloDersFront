@@ -11,13 +11,14 @@ import FocusRoom from './components/FocusRoom';
 import MockExamsView from './components/MockExamsView';
 import NetAnalyticsView from './components/NetAnalyticsView';
 import StudyJourneyView from './components/journey/StudyJourneyView';
-import SplashScreen from './components/ui/SplashScreen';
+import LumenSplash from './components/LumenSplash';
 import ErrorScreen from './components/ui/ErrorScreen';
 import CoStudyArena from './components/arena/CoStudyArena';
+import GroupClassroomView from './components/classroom/GroupClassroomView';
 import { FUNNY_TITLES } from './data/roadmaps';
 import { isSoundEnabled, setSoundEnabled, playNotifyChime } from './utils/sound';
 import {
-  BookOpen, Swords, UserCircle, Users, Flame, LogOut, BellRing,
+  BookOpen, Swords, GraduationCap, UserCircle, Users, Flame, LogOut, BellRing,
   BookmarkCheck, PanelLeftClose, PanelLeftOpen, Sparkles, X,
   Timer, FileBarChart2, Volume2, VolumeX, BarChart3, Compass
 } from 'lucide-react';
@@ -206,6 +207,7 @@ export default function App() {
   const activeTitle = currentUser.funny_title || FUNNY_TITLES[0];
   const navItems = [
     { id: 'arena', label: 'Ortak Ders & Düello', shortLabel: 'Düello', Icon: Swords, badge: !!incomingInvite },
+    { id: 'classroom', label: 'Grup Sınıfı', shortLabel: 'Sınıf', Icon: GraduationCap },
     { id: 'focus', label: 'Odaklanma (Pomodoro)', shortLabel: 'Odak', Icon: Timer },
     { id: 'mock_exams', label: 'Denemeler & Netler', shortLabel: 'Deneme', Icon: FileBarChart2 },
     { id: 'analytics', label: 'Net Analizi', shortLabel: 'Grafik', Icon: BarChart3 },
@@ -237,7 +239,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#0f1115] text-slate-200 flex flex-col md:flex-row">
-      {showSplash && <SplashScreen message="Çalışma alanın hazırlanıyor..." leaving={splashLeaving} />}
+      {showSplash && <LumenSplash statusText="ÇALIŞMA ALANIN HAZIRLANIYOR..." onFinish={() => setShowSplash(false)} />}
       {toast && (
         <div className="fixed top-5 right-5 z-50 bg-[#161920] border border-indigo-500/60 text-slate-100 px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2.5 text-xs font-medium">
           <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
@@ -310,6 +312,7 @@ export default function App() {
 
         <div className="flex-1 p-4 md:p-8">
           {activeTab === 'arena' && <CoStudyArena currentUser={currentUser} friends={friends} onlineUserIds={onlineUserIds} incomingInvite={incomingInvite} recoveredRoom={recoveredRoom} onClearRecoveredRoom={() => setRecoveredRoom(null)} onClearInvite={() => setIncomingInvite(null)} onNavigateFriends={() => setActiveTab('friends')} onNotify={showToast} />}
+          {activeTab === 'classroom' && <GroupClassroomView currentUser={currentUser} friends={friends} onlineUserIds={onlineUserIds} onNotify={showToast} />}
           {activeTab === 'focus' && <FocusRoom currentUser={currentUser} friends={friends} onNotify={showToast} soundEnabled={soundOn} onToggleSound={toggleSound} />}
           {activeTab === 'mock_exams' && <MockExamsView currentUser={currentUser} onNotify={showToast} initialSubject={quickMockSubject} onClearInitialSubject={() => setQuickMockSubject(null)} />}
           {activeTab === 'analytics' && <NetAnalyticsView currentUser={currentUser} />}
