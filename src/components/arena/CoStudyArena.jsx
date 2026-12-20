@@ -35,6 +35,11 @@ export default function CoStudyArena({
   const [showFriendPicker, setShowFriendPicker] = useState(false);
   const [partnerConnBanner, setPartnerConnBanner] = useState(null);
 
+  const [myTopic, setMyTopic] = useState('');
+  const [partnerTopic, setPartnerTopic] = useState('');
+  const [topicQueue, setTopicQueue] = useState([]);
+  const [activeRound, setActiveRound] = useState(0);
+
   useEffect(() => {
     if (!roomId) return;
     setClassroomSession((prev) =>
@@ -81,10 +86,6 @@ export default function CoStudyArena({
     return Array.from(list);
   }, [currentUser.roadmap, selectedFriend]);
 
-  const [myTopic, setMyTopic] = useState('');
-  const [partnerTopic, setPartnerTopic] = useState('');
-  const [topicQueue, setTopicQueue] = useState([]);
-  const [activeRound, setActiveRound] = useState(0);
 
   useEffect(() => { if (dynamicTopics.length > 0 && !myTopic) setMyTopic(dynamicTopics[0]); }, [dynamicTopics, myTopic]);
 
