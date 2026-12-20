@@ -3,7 +3,7 @@ import { socket, apiRequest, apiUpload } from '../../services/socket';
 import {
   Users, CalendarClock, Sparkles, Shuffle, CheckCircle2, XCircle, Clock,
   HelpCircle, MessageSquare, Mic, MicOff, UploadCloud, Plus, Play, Award,
-  Loader2, EyeOff, ArrowRight, Eraser
+  Loader2, EyeOff, ArrowRight, Eraser, PenTool, Type, Minus, MoveUpRight, Square, Circle, Undo2, Download
 } from 'lucide-react';
 
 const SUBJECT_TOPICS = {
@@ -22,114 +22,299 @@ const SUBJECTS = Object.keys(SUBJECT_TOPICS);
 function SmartBoard({ roomId, canDraw }) {
   const canvasRef = useRef(null);
   const drawingRef = useRef(false);
+  const startRef = useRef(null);
   const lastRef = useRef(null);
-  const [color, setColor] = useState('#38bdf8');
-  const [lineWidth, setLineWidth] = useState(3);
+  const snapshotRef = useRef(null);
+  const historyRef = useRef([]);
 
-  const drawSegment = (ctx, x0, y0, x1, y1, c, w) => {
-    ctx.strokeStyle = c;
-    ctx.lineWidth = w;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.lineTo(x1, y1);
-    ctx.stroke();
+  const [tool, setTool] = useState("pen"); // pen | eraser | line | arrow | rect | circle | text
+  const [color, setColor] = useState("#38bdf8");
+  const [lineWidth, setLineWidth] = useState(3);
+  const [bgMode, setBgMode] = useState("grid"); // blank | grid | lined
+  const [textInputPos, setTextInputPos] = useState(null);
+  const [textValue, setTextValue] = useState("");
+
+  const drawBackground = (ctx, w, h, mode) => {
+    ctx.fillStyle = "#0d1117";
+    ctx.fillRect(0, 0, w, h);
+    if (mode === "grid") {
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
+      ctx.lineWidth = 1;
+      for (let x = 0; x <= w; x += 32) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+      }
+      for (let y = 0; y <= h; y += 32) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+    } else if (mode === "lined") {
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+      ctx.lineWidth = 1;
+      for (let y = 36; y <= h; y += 36) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+    }
+  };
+
+  const applyAction = (ctx, action) => {
+    if (!action) return;
+    if (action.type === "segment") {
+      ctx.save();
+      ctx.strokeStyle = action.tool === "eraser" ? "#0d1117" : action.color;
+      ctx.lineWidth = action.tool === "eraser" ? action.lineWidth * 4 : action.lineWidth;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.moveTo(action.x0, action.y0);
+      ctx.lineTo(action.x1, action.y1);
+      ctx.stroke();
+      ctx.restore();
+    } else if (action.type === "shape") {
+      ctx.save();
+      ctx.strokeStyle = action.color;
+      ctx.lineWidth = action.lineWidth;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      if (action.tool === "line") {
+        ctx.moveTo(action.x0, action.y0);
+        ctx.lineTo(action.x1, action.y1);
+      } else if (action.tool === "arrow") {
+        ctx.moveTo(action.x0, action.y0);
+        ctx.lineTo(action.x1, action.y1);
+        const angle = Math.atan2(action.y1 - action.y0, action.x1 - action.x0);
+        const head = 12 + action.lineWidth;
+        ctx.lineTo(action.x1 - head * Math.cos(angle - Math.PI / 6), action.y1 - head * Math.sin(angle - Math.PI / 6));
+        ctx.moveTo(action.x1, action.y1);
+        ctx.lineTo(action.x1 - head * Math.cos(angle + Math.PI / 6), action.y1 - head * Math.sin(angle + Math.PI / 6));
+      } else if (action.tool === "rect") {
+        ctx.strokeRect(action.x0, action.y0, action.x1 - action.x0, action.y1 - action.y0);
+      } else if (action.tool === "circle") {
+        const rx = (action.x1 - action.x0) / 2;
+        const ry = (action.y1 - action.y0) / 2;
+        ctx.ellipse(action.x0 + rx, action.y0 + ry, Math.abs(rx), Math.abs(ry), 0, 0, Math.PI * 2);
+      }
+      ctx.stroke();
+      ctx.restore();
+    } else if (action.type === "text") {
+      ctx.save();
+      ctx.fillStyle = action.color;
+      ctx.font = "600 " + (16 + action.lineWidth * 2) + "px Inter, sans-serif";
+      ctx.fillText(action.text, action.x, action.y);
+      ctx.restore();
+    } else if (action.type === "bg") {
+      drawBackground(ctx, ctx.canvas.width, ctx.canvas.height, action.mode);
+    } else if (action.type === "snapshot" && action.dataUrl) {
+      const img = new Image();
+      img.onload = () => ctx.drawImage(img, 0, 0);
+      img.src = action.dataUrl;
+    }
   };
 
   useEffect(() => {
-    const onDraw = (stroke) => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      drawSegment(ctx, stroke.x0, stroke.y0, stroke.x1, stroke.y1, stroke.color, stroke.lineWidth);
+    const canvas = canvasRef.current;
+    if (canvas) {
+      drawBackground(canvas.getContext("2d"), canvas.width, canvas.height, bgMode);
+    }
+    const onAction = (action) => {
+      const c = canvasRef.current;
+      if (!c) return;
+      applyAction(c.getContext("2d"), action);
     };
     const onClear = () => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+      const c = canvasRef.current;
+      if (!c) return;
+      drawBackground(c.getContext("2d"), c.width, c.height, bgMode);
     };
-    socket.on('classroom:canvas_draw', onDraw);
-    socket.on('classroom:canvas_clear', onClear);
+    socket.on("classroom:canvas_action", onAction);
+    socket.on("classroom:canvas_clear", onClear);
     return () => {
-      socket.off('classroom:canvas_draw', onDraw);
-      socket.off('classroom:canvas_clear', onClear);
+      socket.off("classroom:canvas_action", onAction);
+      socket.off("classroom:canvas_clear", onClear);
     };
-  }, []);
+  }, [bgMode]);
+
+  const pushHistory = () => {
+    const c = canvasRef.current;
+    if (!c) return;
+    historyRef.current.push(c.toDataURL());
+    if (historyRef.current.length > 20) historyRef.current.shift();
+  };
 
   const getPos = (e) => {
     const rect = canvasRef.current.getBoundingClientRect();
-    const scaleX = canvasRef.current.width / rect.width;
-    const scaleY = canvasRef.current.height / rect.height;
-    return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
+    return {
+      x: (e.clientX - rect.left) * (canvasRef.current.width / rect.width),
+      y: (e.clientY - rect.top) * (canvasRef.current.height / rect.height),
+    };
   };
 
   const handleDown = (e) => {
     if (!canDraw) return;
+    const pos = getPos(e);
+    if (tool === "text") {
+      setTextInputPos(pos);
+      setTextValue("");
+      return;
+    }
+    pushHistory();
     drawingRef.current = true;
-    lastRef.current = getPos(e);
+    startRef.current = pos;
+    lastRef.current = pos;
+    if (["line", "arrow", "rect", "circle"].includes(tool)) {
+      const ctx = canvasRef.current.getContext("2d");
+      snapshotRef.current = ctx.getImageData(0, 0, canvasRef.current.width, canvasRef.current.height);
+    }
   };
+
   const handleMove = (e) => {
-    if (!canDraw || !drawingRef.current || !lastRef.current) return;
+    if (!canDraw || !drawingRef.current) return;
     const cur = getPos(e);
-    const ctx = canvasRef.current.getContext('2d');
-    drawSegment(ctx, lastRef.current.x, lastRef.current.y, cur.x, cur.y, color, lineWidth);
-    socket.emit('classroom:canvas_draw', {
-      roomId,
-      stroke: { x0: lastRef.current.x, y0: lastRef.current.y, x1: cur.x, y1: cur.y, color, lineWidth },
-    });
-    lastRef.current = cur;
+    const ctx = canvasRef.current.getContext("2d");
+    if (tool === "pen" || tool === "eraser") {
+      const action = { type: "segment", tool, x0: lastRef.current.x, y0: lastRef.current.y, x1: cur.x, y1: cur.y, color, lineWidth };
+      applyAction(ctx, action);
+      socket.emit("classroom:canvas_action", { roomId, action });
+      lastRef.current = cur;
+    } else if (snapshotRef.current) {
+      ctx.putImageData(snapshotRef.current, 0, 0);
+      applyAction(ctx, { type: "shape", tool, x0: startRef.current.x, y0: startRef.current.y, x1: cur.x, y1: cur.y, color, lineWidth });
+    }
   };
-  const handleUp = () => {
+
+  const handleUp = (e) => {
+    if (!drawingRef.current) return;
+    if (["line", "arrow", "rect", "circle"].includes(tool) && startRef.current) {
+      const cur = getPos(e);
+      const action = { type: "shape", tool, x0: startRef.current.x, y0: startRef.current.y, x1: cur.x, y1: cur.y, color, lineWidth };
+      socket.emit("classroom:canvas_action", { roomId, action });
+    }
     drawingRef.current = false;
+    startRef.current = null;
     lastRef.current = null;
+    snapshotRef.current = null;
   };
+
+  const handleCommitText = () => {
+    if (!textInputPos || !textValue.trim()) {
+      setTextInputPos(null);
+      return;
+    }
+    pushHistory();
+    const action = { type: "text", x: textInputPos.x, y: textInputPos.y, text: textValue.trim(), color, lineWidth };
+    applyAction(canvasRef.current.getContext("2d"), action);
+    socket.emit("classroom:canvas_action", { roomId, action });
+    setTextInputPos(null);
+    setTextValue("");
+  };
+
+  const handleUndo = () => {
+    if (!canDraw || historyRef.current.length === 0) return;
+    const prevUrl = historyRef.current.pop();
+    const ctx = canvasRef.current.getContext("2d");
+    const img = new Image();
+    img.onload = () => {
+      ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
+      ctx.drawImage(img, 0, 0);
+      socket.emit("classroom:canvas_action", { roomId, action: { type: "snapshot", dataUrl: prevUrl } });
+    };
+    img.src = prevUrl;
+  };
+
+  const handleChangeBg = (mode) => {
+    setBgMode(mode);
+    const c = canvasRef.current;
+    if (c) drawBackground(c.getContext("2d"), c.width, c.height, mode);
+    if (canDraw) socket.emit("classroom:canvas_action", { roomId, action: { type: "bg", mode } });
+  };
+
+  const handleDownload = () => {
+    const link = document.createElement("a");
+    link.download = "lumen-tahta.png";
+    link.href = canvasRef.current.toDataURL("image/png");
+    link.click();
+  };
+
+  const tools = [
+    { id: "pen", label: "Kalem", Icon: PenTool },
+    { id: "eraser", label: "Silgi", Icon: Eraser },
+    { id: "text", label: "Metin", Icon: Type },
+    { id: "line", label: "Çizgi", Icon: Minus },
+    { id: "arrow", label: "Ok", Icon: MoveUpRight },
+    { id: "rect", label: "Kutu", Icon: Square },
+    { id: "circle", label: "Daire", Icon: Circle },
+  ];
 
   return (
     <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-300">
-          {canDraw ? 'Akıllı Tahta (Çizerek anlat)' : 'Akıllı Tahta (Canlı izleniyor)'}
-        </span>
-        {canDraw && (
-          <div className="flex items-center gap-2">
-            {['#38bdf8', '#f8fafc', '#4ade80', '#fbbf24', '#f87171'].map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setColor(c)}
-                style={{ backgroundColor: c }}
-                className={`w-5 h-5 rounded-full border-2 ${color === c ? 'border-white scale-110' : 'border-transparent'}`}
-              />
-            ))}
-            <select
-              value={lineWidth}
-              onChange={(e) => setLineWidth(Number(e.target.value))}
-              className="bg-slate-900 border border-slate-700 text-xs text-white rounded-lg px-2 py-1"
-            >
-              <option value={2}>İnce</option>
-              <option value={4}>Orta</option>
-              <option value={7}>Kalın</option>
-            </select>
-            <button
-              type="button"
-              onClick={() => socket.emit('classroom:canvas_clear', { roomId })}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200"
-            >
-              <Eraser className="w-3.5 h-3.5" /> Temizle
-            </button>
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/70 border border-slate-800 rounded-2xl p-2.5">
+        {canDraw ? (
+          <>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {tools.map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  title={label}
+                  onClick={() => setTool(id)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition ${tool === id ? "bg-indigo-600 text-white border-indigo-500" : "bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700"}`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{label}</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {["#38bdf8", "#f8fafc", "#4ade80", "#fbbf24", "#f87171"].map((c) => (
+                <button key={c} type="button" onClick={() => setColor(c)} style={{ backgroundColor: c }} className={`w-5 h-5 rounded-full border-2 ${color === c ? "border-white scale-110" : "border-transparent"}`} />
+              ))}
+              <select value={lineWidth} onChange={(e) => setLineWidth(Number(e.target.value))} className="bg-slate-950 border border-slate-800 text-[11px] text-white rounded-lg px-2 py-1">
+                <option value={2}>İnce</option>
+                <option value={4}>Orta</option>
+                <option value={7}>Kalın</option>
+              </select>
+              <select value={bgMode} onChange={(e) => handleChangeBg(e.target.value)} className="bg-slate-950 border border-slate-800 text-[11px] text-white rounded-lg px-2 py-1">
+                <option value="blank">Düz</option>
+                <option value="grid">Kareli</option>
+                <option value="lined">Çizgili</option>
+              </select>
+              <button type="button" onClick={handleUndo} title="Geri Al" className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"><Undo2 className="w-3.5 h-3.5" /></button>
+              <button type="button" onClick={handleDownload} title="PNG İndir" className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"><Download className="w-3.5 h-3.5" /></button>
+              <button type="button" onClick={() => socket.emit("classroom:canvas_clear", { roomId })} className="px-2.5 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 text-[11px] font-semibold">Temizle</button>
+            </div>
+          </>
+        ) : (
+          <div className="flex items-center justify-between w-full text-xs text-slate-400 px-1">
+            <span>Akıllı Tahta (Canlı izleniyor)</span>
+            <button type="button" onClick={handleDownload} className="inline-flex items-center gap-1 text-slate-300 hover:text-white"><Download className="w-3.5 h-3.5" /> PNG Kaydet</button>
           </div>
         )}
       </div>
-      <canvas
-        ref={canvasRef}
-        width={1100}
-        height={520}
-        onPointerDown={handleDown}
-        onPointerMove={handleMove}
-        onPointerUp={handleUp}
-        onPointerLeave={handleUp}
-        className={`w-full rounded-2xl border border-slate-700 bg-[#0d1117] touch-none ${canDraw ? 'cursor-crosshair' : 'cursor-default'}`}
-      />
+
+      <div className="relative">
+        <canvas
+          ref={canvasRef}
+          width={1100}
+          height={540}
+          onPointerDown={handleDown}
+          onPointerMove={handleMove}
+          onPointerUp={handleUp}
+          onPointerLeave={handleUp}
+          className={`w-full rounded-2xl border border-slate-700 bg-[#0d1117] touch-none ${canDraw ? (tool === "text" ? "cursor-text" : "cursor-crosshair") : "cursor-default"}`}
+        />
+        {textInputPos && canDraw && (
+          <div className="absolute inset-x-4 bottom-4 flex gap-2 bg-slate-900/95 border border-indigo-500/50 rounded-xl p-2.5">
+            <input
+              autoFocus
+              value={textValue}
+              onChange={(e) => setTextValue(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleCommitText()}
+              placeholder="Tahtaya eklenecek metni/formülü yazıp Enter bas..."
+              className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white outline-none"
+            />
+            <button type="button" onClick={handleCommitText} className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">Ekle</button>
+            <button type="button" onClick={() => setTextInputPos(null)} className="px-2.5 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs">İptal</button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -328,7 +513,11 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
   const handleFinishLesson = async () => {
     setIsFinishingLesson(true);
     try {
-      const doubts = session.ghostDoubts || [];
+      const doubts = await new Promise((resolve) => {
+        socket.emit('classroom:get_doubts', { roomId: session.roomId }, (serverDoubts) => {
+          resolve(Array.isArray(serverDoubts) ? serverDoubts : []);
+        });
+      });
       let grouped = [];
       if (doubts.length > 0) {
         const res = await apiRequest('/api/ocr/group-doubts', {
