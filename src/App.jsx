@@ -80,6 +80,8 @@ export default function App() {
   const [outgoingRequests, setOutgoingRequests] = useState([]);
   const [onlineUserIds, setOnlineUserIds] = useState([]);
   const [incomingInvite, setIncomingInvite] = useState(null);
+  const [incomingClassroomInvite, setIncomingClassroomInvite] = useState(null);
+  const [activeClassroomRoomId, setActiveClassroomRoomId] = useState(null);
   const [recoveredRoom, setRecoveredRoom] = useState(null);
   const [toast, setToast] = useState(null);
 
@@ -130,6 +132,14 @@ export default function App() {
       showToast(`${fromUser.name} sana arkadaşlık isteği gönderdi.`);
       fetchFriendsData(currentUser.id);
     });
+    socket.on('classroom:invite_received', (inviteData) => {
+      setIncomingClassroomInvite(inviteData);
+      playNotifyChime();
+      showToast(`${inviteData.hostName} saat ${inviteData.scheduledTime} için ${inviteData.subject} grup randevusu oluşturdu!`);
+    });
+    socket.on('classroom:invite_status_toast', ({ userName, accepted }) => {
+      showToast(accepted ? `${userName} grup davetini onayladı!` : `${userName} grup davetini reddetti.`);
+    });
     socket.on('friend_request_accepted', ({ friend }) => {
       showToast(`${friend.name} arkadaşlık isteğini kabul etti.`);
       fetchFriendsData(currentUser.id);
@@ -141,6 +151,8 @@ export default function App() {
       socket.off('receive_arena_invite');
       socket.off('rejoin_active_room');
       socket.off('friend_request_received');
+      socket.off('classroom:invite_received');
+      socket.off('classroom:invite_status_toast');
       socket.off('friend_request_accepted');
       socket.disconnect();
     };
@@ -296,6 +308,45 @@ export default function App() {
             <button type="button" onClick={toggleSound} className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300" title={soundOn ? 'Sesleri Kapat' : 'Sesleri Aç'}>
               {soundOn ? <Volume2 className="w-4 h-4 text-emerald-400" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
             </button>
+            {incomingClassroomInvite && (
+              <div className="flex items-center gap-2 bg-indigo-600/20 border border-indigo-500/40 rounded-xl px-3 py-1.5 text-xs">
+                <span className="text-indigo-200 hidden md:inline">
+                  <strong>{incomingClassroomInvite.hostName}</strong> ({incomingClassroomInvite.scheduledTime}) • {incomingClassroomInvite.subject}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    socket.emit('classroom:invite_respond', {
+                      roomId: incomingClassroomInvite.roomId,
+                      userId: currentUser.id,
+                      userName: currentUser.name,
+                      accepted: true,
+                    });
+                    setActiveClassroomRoomId(incomingClassroomInvite.roomId);
+                    setIncomingClassroomInvite(null);
+                    setActiveTab('classroom');
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                >
+                  Onayla
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    socket.emit('classroom:invite_respond', {
+                      roomId: incomingClassroomInvite.roomId,
+                      userId: currentUser.id,
+                      userName: currentUser.name,
+                      accepted: false,
+                    });
+                    setIncomingClassroomInvite(null);
+                  }}
+                  className="px-2 py-1 rounded-lg bg-rose-600/30 hover:bg-rose-600/50 text-rose-200 font-semibold"
+                >
+                  Reddet
+                </button>
+              </div>
+            )}
             {incomingInvite && activeTab !== 'arena' && (
               <button onClick={() => setActiveTab('arena')} className="flex items-center gap-1.5 text-xs font-semibold bg-rose-500 text-white px-3 py-1.5 rounded-xl animate-pulse">
                 <BellRing className="w-3.5 h-3.5" /><span>{incomingInvite.fromUser.name} Davet Etti!</span>
@@ -312,7 +363,7 @@ export default function App() {
 
         <div className="flex-1 p-4 md:p-8">
           {activeTab === 'arena' && <CoStudyArena currentUser={currentUser} friends={friends} onlineUserIds={onlineUserIds} incomingInvite={incomingInvite} recoveredRoom={recoveredRoom} onClearRecoveredRoom={() => setRecoveredRoom(null)} onClearInvite={() => setIncomingInvite(null)} onNavigateFriends={() => setActiveTab('friends')} onNotify={showToast} />}
-          {activeTab === 'classroom' && <GroupClassroomView currentUser={currentUser} friends={friends} onlineUserIds={onlineUserIds} onNotify={showToast} />}
+          {activeTab === 'classroom' && <GroupClassroomView currentUser={currentUser} friends={friends} onlineUserIds={onlineUserIds} activeRoomId={activeClassroomRoomId} onSetActiveRoomId={setActiveClassroomRoomId} onNotify={showToast} />}
           {activeTab === 'focus' && <FocusRoom currentUser={currentUser} friends={friends} onNotify={showToast} soundEnabled={soundOn} onToggleSound={toggleSound} />}
           {activeTab === 'mock_exams' && <MockExamsView currentUser={currentUser} onNotify={showToast} initialSubject={quickMockSubject} onClearInitialSubject={() => setQuickMockSubject(null)} />}
           {activeTab === 'analytics' && <NetAnalyticsView currentUser={currentUser} />}

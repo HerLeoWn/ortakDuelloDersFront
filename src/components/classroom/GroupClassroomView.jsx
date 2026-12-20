@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { apiRequest, apiUpload } from '../../services/socket';
-import { CLASSROOM_EVENTS, emitClassroomEvent, bindClassroomListeners } from '../../services/classroomSocket';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { socket, apiRequest, apiUpload } from '../../services/socket';
 import {
-  Users, CalendarClock, Sparkles, Shuffle, CheckCircle2, HelpCircle,
-  MessageSquare, Mic, UploadCloud, Plus, Play, Award, Loader2, EyeOff, ArrowRight
+  Users, CalendarClock, Sparkles, Shuffle, CheckCircle2, XCircle, Clock,
+  HelpCircle, MessageSquare, Mic, MicOff, UploadCloud, Plus, Play, Award,
+  Loader2, EyeOff, ArrowRight, Eraser
 } from 'lucide-react';
 
 const SUBJECT_TOPICS = {
@@ -19,24 +19,133 @@ const SUBJECT_TOPICS = {
 
 const SUBJECTS = Object.keys(SUBJECT_TOPICS);
 
-// phase: 'setup' | 'lobby' | 'lottery' | 'prep' | 'live' | 'qna' | 'extra_review' | 'quiz' | 'done'
-export default function GroupClassroomView({ currentUser, friends = [], onlineUserIds = [], onNotify }) {
-  const [phase, setPhase] = useState('setup');
+function SmartBoard({ roomId, canDraw }) {
+  const canvasRef = useRef(null);
+  const drawingRef = useRef(false);
+  const lastRef = useRef(null);
+  const [color, setColor] = useState('#38bdf8');
+  const [lineWidth, setLineWidth] = useState(3);
+
+  const drawSegment = (ctx, x0, y0, x1, y1, c, w) => {
+    ctx.strokeStyle = c;
+    ctx.lineWidth = w;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+  };
+
+  useEffect(() => {
+    const onDraw = (stroke) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      drawSegment(ctx, stroke.x0, stroke.y0, stroke.x1, stroke.y1, stroke.color, stroke.lineWidth);
+    };
+    const onClear = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+    };
+    socket.on('classroom:canvas_draw', onDraw);
+    socket.on('classroom:canvas_clear', onClear);
+    return () => {
+      socket.off('classroom:canvas_draw', onDraw);
+      socket.off('classroom:canvas_clear', onClear);
+    };
+  }, []);
+
+  const getPos = (e) => {
+    const rect = canvasRef.current.getBoundingClientRect();
+    const scaleX = canvasRef.current.width / rect.width;
+    const scaleY = canvasRef.current.height / rect.height;
+    return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
+  };
+
+  const handleDown = (e) => {
+    if (!canDraw) return;
+    drawingRef.current = true;
+    lastRef.current = getPos(e);
+  };
+  const handleMove = (e) => {
+    if (!canDraw || !drawingRef.current || !lastRef.current) return;
+    const cur = getPos(e);
+    const ctx = canvasRef.current.getContext('2d');
+    drawSegment(ctx, lastRef.current.x, lastRef.current.y, cur.x, cur.y, color, lineWidth);
+    socket.emit('classroom:canvas_draw', {
+      roomId,
+      stroke: { x0: lastRef.current.x, y0: lastRef.current.y, x1: cur.x, y1: cur.y, color, lineWidth },
+    });
+    lastRef.current = cur;
+  };
+  const handleUp = () => {
+    drawingRef.current = false;
+    lastRef.current = null;
+  };
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-slate-300">
+          {canDraw ? 'Akıllı Tahta (Çizerek anlat)' : 'Akıllı Tahta (Canlı izleniyor)'}
+        </span>
+        {canDraw && (
+          <div className="flex items-center gap-2">
+            {['#38bdf8', '#f8fafc', '#4ade80', '#fbbf24', '#f87171'].map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setColor(c)}
+                style={{ backgroundColor: c }}
+                className={`w-5 h-5 rounded-full border-2 ${color === c ? 'border-white scale-110' : 'border-transparent'}`}
+              />
+            ))}
+            <select
+              value={lineWidth}
+              onChange={(e) => setLineWidth(Number(e.target.value))}
+              className="bg-slate-900 border border-slate-700 text-xs text-white rounded-lg px-2 py-1"
+            >
+              <option value={2}>İnce</option>
+              <option value={4}>Orta</option>
+              <option value={7}>Kalın</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => socket.emit('classroom:canvas_clear', { roomId })}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200"
+            >
+              <Eraser className="w-3.5 h-3.5" /> Temizle
+            </button>
+          </div>
+        )}
+      </div>
+      <canvas
+        ref={canvasRef}
+        width={1100}
+        height={520}
+        onPointerDown={handleDown}
+        onPointerMove={handleMove}
+        onPointerUp={handleUp}
+        onPointerLeave={handleUp}
+        className={`w-full rounded-2xl border border-slate-700 bg-[#0d1117] touch-none ${canDraw ? 'cursor-crosshair' : 'cursor-default'}`}
+      />
+    </div>
+  );
+}
+
+export default function GroupClassroomView({ currentUser, friends = [], onlineUserIds = [], activeRoomId, onSetActiveRoomId, onNotify }) {
+  const [session, setSession] = useState(null);
   const [groupTitle, setGroupTitle] = useState('Akşam Çalışma Grubu');
   const [scheduledTime, setScheduledTime] = useState('21:00');
   const [studyMinutes, setStudyMinutes] = useState(25);
   const [presentMinutes, setPresentMinutes] = useState(10);
+  const [myVote, setMyVote] = useState('Türkçe');
   const [selectedInviteIds, setSelectedInviteIds] = useState([]);
 
-  // Oylama & katılımcılar
-  const [votes, setVotes] = useState({}); // { userId: subject }
-  const [myVote, setMyVote] = useState('Türkçe');
-  const [winningSubject, setWinningSubject] = useState('Türkçe');
-
-  // Kura
-  const [isSpinning, setIsSpinning] = useState(false);
+  // Kura animasyonu
   const [spinText, setSpinText] = useState('');
-  const [assignments, setAssignments] = useState([]); // [{ userId, userName, topic, studyMinutes, presentMinutes, ready, questions: [] }]
+  const [showSpin, setShowSpin] = useState(false);
 
   // Soru ekleme
   const [manualStem, setManualStem] = useState('');
@@ -45,134 +154,130 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
 
-  // Canlı anlatım & hayalet "Anlamadım"
-  const [activePresenterIdx, setActivePresenterIdx] = useState(0);
+  // Canlı anlatım & hayalet kutu
+  const [micOn, setMicOn] = useState(true);
   const [showNotUnderstoodBox, setShowNotUnderstoodBox] = useState(false);
   const [doubtText, setDoubtText] = useState('');
-  const [ghostDoubts, setGhostDoubts] = useState([]); // [{ id, userId, userName, presenterName, topic, text, understoodIds: [], notUnderstoodIds: [], resolved: false }]
+  const [isFinishingLesson, setIsFinishingLesson] = useState(false);
 
   // Test
   const [quizIdx, setQuizIdx] = useState(0);
   const [quizSelected, setQuizSelected] = useState(null);
   const [quizAnswers, setQuizAnswers] = useState({});
 
-  const roomId = useMemo(() => `grp_${currentUser?.id || 'u'}`, [currentUser?.id]);
-
-  const participants = useMemo(() => {
-    const invited = friends.filter((f) => selectedInviteIds.includes(f.id));
-    return [
-      { id: currentUser?.id, name: `${currentUser?.name || 'Sen'} (Sen)` },
-      ...invited.map((f) => ({ id: f.id, name: f.name })),
-    ];
-  }, [currentUser, friends, selectedInviteIds]);
+  // Geri sayım ve tatlı hatırlatıcı toastlar
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const warnedRef = useRef({});
 
   useEffect(() => {
-    const unbind = bindClassroomListeners({
-      [CLASSROOM_EVENTS.STATE_SYNC]: () => {},
-    });
-    return unbind;
-  }, []);
+    const onSync = (next) => {
+      setSession(next);
+      if (next?.phase === 'lottery') {
+        setShowSpin(true);
+        const pool = SUBJECT_TOPICS[next.winningSubject] || SUBJECT_TOPICS.Türkçe;
+        let t = 0;
+        const iv = setInterval(() => {
+          t += 1;
+          setSpinText(pool[Math.floor(Math.random() * pool.length)]);
+          if (t >= 14) {
+            clearInterval(iv);
+            setShowSpin(false);
+          }
+        }, 100);
+      }
+    };
+    const onGhostSaved = () => {
+      onNotify?.('Sorun hayalet kutuya kaydedildi. Anlatım bitince açılacak.');
+    };
+
+    socket.on('classroom:session_sync', onSync);
+    socket.on('classroom:ghost_saved', onGhostSaved);
+    if (activeRoomId) {
+      socket.emit('classroom:join_room', { roomId: activeRoomId });
+    }
+    return () => {
+      socket.off('classroom:session_sync', onSync);
+      socket.off('classroom:ghost_saved', onGhostSaved);
+    };
+  }, [activeRoomId, onNotify]);
+
+  // Süre sayacı & nazik hatırlatıcılar
+  useEffect(() => {
+    if (!session || !['prep', 'live'].includes(session.phase)) return;
+    const iv = setInterval(() => {
+      const sec = Math.floor((Date.now() - (session.phaseStartedAt || Date.now())) / 1000);
+      setElapsedSec(sec);
+      const total = (session.phase === 'prep' ? session.studyMinutes : session.presentMinutes) * 60;
+      const left = total - sec;
+      const key = `${session.phase}_${session.phaseStartedAt}`;
+      if (left <= 300 && left > 290 && !warnedRef.current[`${key}_5m`]) {
+        warnedRef.current[`${key}_5m`] = true;
+        onNotify?.(session.phase === 'prep'
+          ? 'Dersi anlatmana 5 dakika kaldı, testlerini yüklemeyi unutma!'
+          : 'Anlatım sürenin son 5 dakikası!');
+      }
+    }, 1000);
+    return () => clearInterval(iv);
+  }, [session, onNotify]);
+
+  const acceptedParticipants = useMemo(
+    () => (session?.participants || []).filter((p) => p.status === 'accepted'),
+    [session]
+  );
+  const myParticipant = useMemo(
+    () => (session?.participants || []).find((p) => String(p.id) === String(currentUser?.id)),
+    [session, currentUser?.id]
+  );
+  const isHost = session && String(session.hostId) === String(currentUser?.id);
+  const activePresenter = acceptedParticipants[session?.activePresenterIdx || 0] || null;
+  const isMePresenting = activePresenter && String(activePresenter.id) === String(currentUser?.id);
+
+  const allQuizQuestions = useMemo(
+    () => acceptedParticipants.flatMap((p) => (p.questions || []).map((q) => ({ ...q, author: p.name, topic: p.topic }))),
+    [acceptedParticipants]
+  );
 
   const toggleInvite = (fid) => {
-    setSelectedInviteIds((prev) =>
-      prev.includes(fid) ? prev.filter((id) => id !== fid) : [...prev, fid]
-    );
+    setSelectedInviteIds((prev) => prev.includes(fid) ? prev.filter((id) => id !== fid) : [...prev, fid]);
   };
 
   const handleCreateGroup = () => {
-    const nextVotes = { ...votes, [currentUser.id]: myVote };
-    setVotes(nextVotes);
-    emitClassroomEvent(CLASSROOM_EVENTS.JOIN, {
-      roomId,
-      userId: currentUser?.id,
-      userName: currentUser?.name,
-      role: 'host',
+    const newRoomId = `grp_${currentUser.id}_${Date.now()}`;
+    const invitedUsers = friends.filter((f) => selectedInviteIds.includes(f.id)).map((f) => ({ id: f.id, name: f.name }));
+    onSetActiveRoomId?.(newRoomId);
+    socket.emit('classroom:create_group', {
+      roomId: newRoomId,
+      hostId: currentUser.id,
+      hostName: currentUser.name,
+      title: groupTitle,
+      scheduledTime,
+      studyMinutes,
+      presentMinutes,
+      initialSubject: myVote,
+      invitedUsers,
     });
-    onNotify?.(`${groupTitle} (${scheduledTime}) için ${selectedInviteIds.length} arkadaşa randevu daveti gönderildi.`);
-    setPhase('lobby');
+    onNotify?.(invitedUsers.length > 0 ? `${invitedUsers.length} arkadaşına canlı randevu daveti gönderildi.` : 'Grup oluşturuldu.');
+  };
+
+  const handleVote = (subj) => {
+    setMyVote(subj);
+    if (session) socket.emit('classroom:vote_subject', { roomId: session.roomId, userId: currentUser.id, subject: subj });
   };
 
   const handleStartLottery = () => {
-    const counts = {};
-    Object.values({ ...votes, [currentUser.id]: myVote }).forEach((s) => {
-      counts[s] = (counts[s] || 0) + 1;
-    });
-    const topSubject = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || myVote;
-    setWinningSubject(topSubject);
-    setPhase('lottery');
-    setIsSpinning(true);
-
-    const pool = [...(SUBJECT_TOPICS[topSubject] || SUBJECT_TOPICS.Türkçe)];
-    let tick = 0;
-    const timer = setInterval(() => {
-      tick += 1;
-      setSpinText(pool[Math.floor(Math.random() * pool.length)]);
-      if (tick >= 18) {
-        clearInterval(timer);
-        // Herkese rastgele benzersiz konu ata
-        const shuffled = [...pool].sort(() => Math.random() - 0.5);
-        const list = participants.map((p, idx) => ({
-          userId: p.id,
-          userName: p.name,
-          topic: shuffled[idx % shuffled.length],
-          studyMinutes,
-          presentMinutes,
-          ready: false,
-          questions: [],
-        }));
-        setAssignments(list);
-        setIsSpinning(false);
-      }
-    }, 110);
+    socket.emit('classroom:start_lottery', { roomId: session.roomId, subjectTopics: SUBJECT_TOPICS });
   };
 
-  const myAssignment = assignments.find((a) => String(a.userId) === String(currentUser?.id));
-  const allQuizQuestions = useMemo(
-    () => assignments.flatMap((a) => a.questions.map((q) => ({ ...q, author: a.userName, topic: a.topic }))),
-    [assignments]
-  );
-
-  const updateMyQuestions = (newQuestions) => {
-    setAssignments((prev) =>
-      prev.map((a) =>
-        String(a.userId) === String(currentUser?.id)
-          ? { ...a, questions: [...a.questions, ...newQuestions] }
-          : a
-      )
-    );
-  };
-
-  const handleAddManualQuestion = () => {
-    if (!manualStem.trim()) return;
-    const opts = manualOpts.map((o, i) => `${String.fromCharCode(65 + i)}) ${o.trim() || `Seçenek ${i + 1}`}`);
-    updateMyQuestions([{
-      id: `m_${Date.now()}`,
-      text: manualStem.trim(),
-      options: opts,
-      correctIndex: manualCorrect,
-      explanation: `Doğru cevap ${String.fromCharCode(65 + manualCorrect)} seçeneğidir.`,
-      source: 'Manuel',
-    }]);
-    setManualStem('');
-    setManualOpts(['', '', '', '', '']);
-  };
-
-  const handleAiGenerate = async (count = 5) => {
-    if (!myAssignment || isGeneratingAi) return;
+  const handleAiGenerate = async (count) => {
+    if (!myParticipant || isGeneratingAi) return;
     setIsGeneratingAi(true);
     try {
       const data = await apiRequest('/api/ocr/generate', {
         method: 'POST',
-        body: JSON.stringify({
-          ownerName: currentUser.name,
-          topicName: `${winningSubject} - ${myAssignment.topic}`,
-          count,
-        }),
+        body: JSON.stringify({ ownerName: currentUser.name, topicName: `${session.winningSubject} - ${myParticipant.topic}`, count }),
       });
-      updateMyQuestions(data.questions || []);
-      onNotify?.(`${(data.questions || []).length} soru yapay zeka ile havuza eklendi.`);
-    } catch {
-      onNotify?.('Yapay zeka soru üretimi başarısız oldu.');
+      socket.emit('classroom:add_questions', { roomId: session.roomId, userId: currentUser.id, questions: data.questions || [] });
+      onNotify?.(`${(data.questions || []).length} soru havuza eklendi.`);
     } finally {
       setIsGeneratingAi(false);
     }
@@ -180,266 +285,226 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
 
   const handleUploadPages = async (e) => {
     const files = Array.from(e.target.files || []);
-    if (!files.length || !myAssignment) return;
+    if (!files.length || !myParticipant) return;
     setIsScanning(true);
     try {
       const fd = new FormData();
       files.forEach((f) => fd.append('pages', f));
       fd.append('ownerName', currentUser.name);
-      fd.append('topicName', `${winningSubject} - ${myAssignment.topic}`);
+      fd.append('topicName', `${session.winningSubject} - ${myParticipant.topic}`);
       const data = await apiUpload('/api/ocr/scan-pages', fd);
-      updateMyQuestions(data.questions || []);
+      socket.emit('classroom:add_questions', { roomId: session.roomId, userId: currentUser.id, questions: data.questions || [] });
     } finally {
       setIsScanning(false);
       e.target.value = '';
     }
   };
 
-  const handleReadyToPresent = () => {
-    setAssignments((prev) =>
-      prev.map((a) =>
-        String(a.userId) === String(currentUser?.id) ? { ...a, ready: true } : a
-      )
-    );
-    setPhase('live');
-    setActivePresenterIdx(0);
+  const handleAddManualQuestion = () => {
+    if (!manualStem.trim()) return;
+    const opts = manualOpts.map((o, i) => `${String.fromCharCode(65 + i)}) ${o.trim() || `Seçenek ${i + 1}`}`);
+    socket.emit('classroom:add_questions', {
+      roomId: session.roomId,
+      userId: currentUser.id,
+      questions: [{ id: `m_${Date.now()}`, text: manualStem.trim(), options: opts, correctIndex: manualCorrect, explanation: `Doğru cevap ${String.fromCharCode(65 + manualCorrect)} seçeneğidir.` }],
+    });
+    setManualStem('');
+    setManualOpts(['', '', '', '', '']);
   };
-
-  const activePresenter = assignments[activePresenterIdx] || null;
-  const isMePresenting = activePresenter && String(activePresenter.userId) === String(currentUser?.id);
 
   const handleSendGhostDoubt = () => {
-    if (!doubtText.trim() || !activePresenter) return;
-    setGhostDoubts((prev) => [
-      ...prev,
-      {
-        id: `d_${Date.now()}`,
-        userId: currentUser.id,
-        userName: currentUser.name,
-        presenterName: activePresenter.userName,
-        topic: activePresenter.topic,
-        text: doubtText.trim(),
-        understoodIds: [],
-        notUnderstoodIds: [currentUser.id],
-        resolved: false,
-      },
-    ]);
+    if (!doubtText.trim()) return;
+    socket.emit('classroom:ghost_doubt', {
+      roomId: session.roomId,
+      userId: currentUser.id,
+      userName: currentUser.name,
+      topic: activePresenter?.topic || '',
+      text: doubtText.trim(),
+    });
     setDoubtText('');
     setShowNotUnderstoodBox(false);
-    onNotify?.('Sorun hayalet kutuya kaydedildi. Ders bölünmesin diye anlatım bitince açılacak.');
   };
 
-  const handleFinishLesson = () => {
-    setPhase('qna');
+  const handleFinishLesson = async () => {
+    setIsFinishingLesson(true);
+    try {
+      const doubts = session.ghostDoubts || [];
+      let grouped = [];
+      if (doubts.length > 0) {
+        const res = await apiRequest('/api/ocr/group-doubts', {
+          method: 'POST',
+          body: JSON.stringify({ doubts }),
+        });
+        grouped = res.groups || [];
+      }
+      socket.emit('classroom:finish_lesson', { roomId: session.roomId, groupedDoubts: grouped });
+    } finally {
+      setIsFinishingLesson(false);
+    }
   };
 
-  const handleMarkDoubtFeedback = (doubtId, understood) => {
-    setGhostDoubts((prev) =>
-      prev.map((d) => {
-        if (d.id !== doubtId) return d;
-        const understoodIds = understood
-          ? Array.from(new Set([...d.understoodIds, currentUser.id]))
-          : d.understoodIds.filter((id) => id !== currentUser.id);
-        const notUnderstoodIds = !understood
-          ? Array.from(new Set([...d.notUnderstoodIds, currentUser.id]))
-          : d.notUnderstoodIds.filter((id) => id !== currentUser.id);
-        return { ...d, understoodIds, notUnderstoodIds };
-      })
-    );
+  const formatTimer = (totalSec) => {
+    const rem = Math.max(0, totalSec);
+    const m = String(Math.floor(rem / 60)).padStart(2, '0');
+    const s = String(rem % 60).padStart(2, '0');
+    return `${m}:${s}`;
   };
 
-  const needsExtraReview = ghostDoubts.filter(
-    (d) => d.notUnderstoodIds.length > 0 && d.understoodIds.length >= 0
-  );
-
-  // 1. KURULUM & RANDEVU DAVETİ
-  if (phase === 'setup') {
+  // 1. KURULUM EKRANI (henüz aktif grup yok)
+  if (!session) {
     return (
-      <div className="max-w-4xl mx-auto space-y-6">
-        <div className="bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-6">
-          <div>
-            <span className="text-xs font-semibold text-indigo-400 uppercase tracking-wider">Grup Sınıfı & Öğretmen Modu</span>
-            <h1 className="text-2xl font-bold text-white mt-1">Yeni Çalışma Grubu & Randevu Oluştur</h1>
-            <p className="text-xs text-slate-400 mt-1">Arkadaşlarına randevu gönder, çoğunluğun seçtiği dersten rastgele konu kurası çekilsin.</p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <label className="space-y-1.5 text-xs">
-              <span className="text-slate-400">Grup Adı</span>
-              <input value={groupTitle} onChange={(e) => setGroupTitle(e.target.value)} className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5 text-white outline-none focus:border-indigo-500" />
-            </label>
-            <label className="space-y-1.5 text-xs">
-              <span className="text-slate-400">Randevu Saati</span>
-              <input type="time" value={scheduledTime} onChange={(e) => setScheduledTime(e.target.value)} className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5 text-white outline-none focus:border-indigo-500" />
-            </label>
-            <label className="space-y-1.5 text-xs">
-              <span className="text-slate-400">Çalışma Süresi (dk)</span>
-              <input type="number" min={5} max={120} value={studyMinutes} onChange={(e) => setStudyMinutes(Number(e.target.value))} className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5 text-white outline-none focus:border-indigo-500" />
-            </label>
-            <label className="space-y-1.5 text-xs">
-              <span className="text-slate-400">Anlatım Süresi (dk)</span>
-              <input type="number" min={3} max={60} value={presentMinutes} onChange={(e) => setPresentMinutes(Number(e.target.value))} className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5 text-white outline-none focus:border-indigo-500" />
-            </label>
-          </div>
-
-          <div className="space-y-2">
-            <span className="text-xs font-semibold text-slate-300">Senin Ders Tercihin</span>
-            <div className="flex flex-wrap gap-2">
-              {SUBJECTS.map((subj) => (
-                <button
-                  key={subj}
-                  type="button"
-                  onClick={() => setMyVote(subj)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
-                    myVote === subj
-                      ? 'bg-indigo-600 text-white border-indigo-500'
-                      : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'
-                  }`}
-                >
-                  {subj}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <span className="text-xs font-semibold text-slate-300 flex items-center gap-2">
-              <Users className="w-4 h-4 text-indigo-400" />
-              Davet Edilecek Arkadaşlar ({selectedInviteIds.length} seçili)
-            </span>
-            {friends.length === 0 ? (
-              <p className="text-xs text-slate-500 bg-slate-900/60 border border-slate-800 rounded-xl p-3">
-                Henüz ekli arkadaşın yok. Tek başına akışı test etmek için doğrudan grubu başlatabilirsin.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {friends.map((f) => {
-                  const online = onlineUserIds.includes(f.id);
-                  const picked = selectedInviteIds.includes(f.id);
-                  return (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => toggleInvite(f.id)}
-                      className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs transition ${
-                        picked
-                          ? 'bg-indigo-600/20 border-indigo-500 text-white'
-                          : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2">
-                        <span className={`w-2 h-2 rounded-full ${online ? 'bg-emerald-400' : 'bg-slate-600'}`} />
-                        {f.name}
-                      </span>
-                      {picked && <CheckCircle2 className="w-4 h-4 text-indigo-400" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={handleCreateGroup}
-            className="w-full inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm py-3.5 rounded-2xl transition"
-          >
-            <CalendarClock className="w-4 h-4" />
-            <span>Grubu Aç ve Randevu Davetlerini Gönder</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // 2. OYLAMA & LOBİ
-  if (phase === 'lobby') {
-    return (
-      <div className="max-w-3xl mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <span className="text-xs font-semibold text-emerald-400">Randevu Saati: {scheduledTime}</span>
-            <h2 className="text-xl font-bold text-white mt-0.5">{groupTitle}</h2>
-          </div>
-          <span className="text-xs bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl text-slate-300">
-            {participants.length} Katılımcı
-          </span>
+      <div className="max-w-4xl mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-6">
+        <div>
+          <span className="text-xs font-semibold text-indigo-400 uppercase tracking-wider">Grup Sınıfı & Öğretmen Modu</span>
+          <h1 className="text-2xl font-bold text-white mt-1">Yeni Çalışma Grubu & Randevu Oluştur</h1>
+          <p className="text-xs text-slate-400 mt-1">Seçtiğin arkadaşlarına anlık onay daveti gider. Onaylar geldikten sonra kura ve süreler başlar.</p>
         </div>
 
-        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-2 text-xs text-slate-300">
-          <p className="font-semibold text-white">Davet Mesajı Önizlemesi:</p>
-          <p className="italic text-slate-400">
-            "{currentUser.name} saat {scheduledTime} için <strong>{myVote}</strong> çalışma grubu randevusu oluşturdu. Katılmayı onaylıyor musun?"
-          </p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <label className="space-y-1.5 text-xs">
+            <span className="text-slate-400">Grup Adı</span>
+            <input value={groupTitle} onChange={(e) => setGroupTitle(e.target.value)} className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5 text-white outline-none focus:border-indigo-500" />
+          </label>
+          <label className="space-y-1.5 text-xs">
+            <span className="text-slate-400">Randevu Saati</span>
+            <input type="time" value={scheduledTime} onChange={(e) => setScheduledTime(e.target.value)} className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5 text-white outline-none focus:border-indigo-500" />
+          </label>
+          <label className="space-y-1.5 text-xs">
+            <span className="text-slate-400">Çalışma Süresi (dk)</span>
+            <input type="number" min={5} max={120} value={studyMinutes} onChange={(e) => setStudyMinutes(Number(e.target.value))} className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5 text-white outline-none focus:border-indigo-500" />
+          </label>
+          <label className="space-y-1.5 text-xs">
+            <span className="text-slate-400">Anlatım Süresi (dk)</span>
+            <input type="number" min={3} max={60} value={presentMinutes} onChange={(e) => setPresentMinutes(Number(e.target.value))} className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5 text-white outline-none focus:border-indigo-500" />
+          </label>
         </div>
 
         <div className="space-y-2">
-          <span className="text-xs font-semibold text-slate-300">Çoğunluk için Ders Oyu Değiştir</span>
+          <span className="text-xs font-semibold text-slate-300">Senin Ders Tercihin</span>
           <div className="flex flex-wrap gap-2">
             {SUBJECTS.map((subj) => (
-              <button
-                key={subj}
-                type="button"
-                onClick={() => { setMyVote(subj); setVotes((v) => ({ ...v, [currentUser.id]: subj })); }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
-                  myVote === subj ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800'
-                }`}
-              >
+              <button key={subj} type="button" onClick={() => setMyVote(subj)} className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${myVote === subj ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-300 border-slate-800'}`}>
                 {subj}
               </button>
             ))}
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleStartLottery}
-          className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm py-3.5 rounded-2xl transition"
-        >
-          <Shuffle className="w-4 h-4" />
-          <span>Oylamayı Bitir & Konu Kurasını Çek</span>
+        <div className="space-y-2">
+          <span className="text-xs font-semibold text-slate-300 flex items-center gap-2">
+            <Users className="w-4 h-4 text-indigo-400" /> Davet Edilecek Arkadaşlar ({selectedInviteIds.length} seçili)
+          </span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {friends.filter((f) => String(f.id) !== String(currentUser.id)).map((f) => {
+              const online = onlineUserIds.includes(f.id);
+              const picked = selectedInviteIds.includes(f.id);
+              return (
+                <button key={f.id} type="button" onClick={() => toggleInvite(f.id)} className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs transition ${picked ? 'bg-indigo-600/20 border-indigo-500 text-white' : 'bg-slate-900 border-slate-800 text-slate-300'}`}>
+                  <span className="flex items-center gap-2"><span className={`w-2 h-2 rounded-full ${online ? 'bg-emerald-400' : 'bg-slate-600'}`} />{f.name}</span>
+                  {picked && <CheckCircle2 className="w-4 h-4 text-indigo-400" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <button type="button" onClick={handleCreateGroup} className="w-full inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm py-3.5 rounded-2xl transition">
+          <CalendarClock className="w-4 h-4" />
+          <span>Grubu Aç ve Randevu Davetlerini Gönder</span>
         </button>
       </div>
     );
   }
 
-  // 3. ANİMASYONLU RASTGELE KONU KURASI
-  if (phase === 'lottery') {
+  // 2. LOBİ & CANLI KATILIMCI ONAY ŞEMASI
+  if (session.phase === 'lobby') {
+    const waitingCount = session.participants.filter((p) => p.status === 'pending').length;
+    return (
+      <div className="max-w-4xl mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+          <div>
+            <span className="text-xs font-semibold text-emerald-400">Randevu Saati: {session.scheduledTime}</span>
+            <h2 className="text-xl font-bold text-white mt-0.5">{session.title}</h2>
+          </div>
+          <span className="text-xs bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl text-slate-300">
+            {acceptedParticipants.length} Onayladı • {waitingCount} Bekleniyor
+          </span>
+        </div>
+
+        <div className="space-y-2.5">
+          <h3 className="text-xs font-bold text-slate-300">Katılımcı Durum Şeması</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {session.participants.map((p) => (
+              <div key={p.id} className="flex items-center justify-between bg-slate-900/80 border border-slate-800 rounded-2xl px-4 py-3 text-xs">
+                <div>
+                  <p className="font-bold text-white">{p.name}{p.role === 'host' ? ' (Kurucu)' : ''}</p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">Oy: {p.vote || 'Bekleniyor'}</p>
+                </div>
+                {p.status === 'accepted' && <span className="inline-flex items-center gap-1 text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg"><CheckCircle2 className="w-3.5 h-3.5" /> Onayladı</span>}
+                {p.status === 'pending' && <span className="inline-flex items-center gap-1 text-amber-300 bg-amber-500/10 px-2.5 py-1 rounded-lg"><Clock className="w-3.5 h-3.5" /> Bekleniyor</span>}
+                {p.status === 'declined' && <span className="inline-flex items-center gap-1 text-rose-400 bg-rose-500/10 px-2.5 py-1 rounded-lg"><XCircle className="w-3.5 h-3.5" /> Reddetti</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <span className="text-xs font-semibold text-slate-300">Ders Oyu Seç / Değiştir</span>
+          <div className="flex flex-wrap gap-2">
+            {SUBJECTS.map((subj) => (
+              <button key={subj} type="button" onClick={() => handleVote(subj)} className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${myParticipant?.vote === subj ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800'}`}>
+                {subj}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {isHost ? (
+          <button
+            type="button"
+            disabled={acceptedParticipants.length < 1}
+            onClick={handleStartLottery}
+            className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-sm py-3.5 rounded-2xl transition"
+          >
+            <Shuffle className="w-4 h-4" />
+            <span>{waitingCount > 0 ? `Onaylayanlarla Kurayı Başlat (${acceptedParticipants.length} kişi)` : 'Oylamayı Bitir & Konu Kurasını Çek'}</span>
+          </button>
+        ) : (
+          <div className="text-center text-xs text-slate-400 py-3 bg-slate-900/60 border border-slate-800 rounded-xl">
+            Kurucunun ({session.hostName}) kurayı başlatması bekleniyor...
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // 3. KURA SONUÇLARI
+  if (session.phase === 'lottery') {
     return (
       <div className="max-w-3xl mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-6 text-center">
-        <span className="text-xs font-semibold text-amber-400 uppercase tracking-wider">Seçilen Ders: {winningSubject}</span>
-        {isSpinning ? (
+        <span className="text-xs font-semibold text-amber-400 uppercase tracking-wider">Seçilen Ders: {session.winningSubject}</span>
+        {showSpin ? (
           <div className="py-12 space-y-4">
             <Shuffle className="w-10 h-10 text-indigo-400 animate-spin mx-auto" />
-            <p className="text-xs text-slate-400">Konular herkese rastgele dağıtılıyor...</p>
-            <div className="text-2xl font-bold text-white bg-slate-900 border border-indigo-500/40 rounded-2xl py-5 px-6 inline-block min-w-[260px]">
-              {spinText}
-            </div>
+            <div className="text-2xl font-bold text-white bg-slate-900 border border-indigo-500/40 rounded-2xl py-5 px-6 inline-block min-w-[260px]">{spinText}</div>
           </div>
         ) : (
-          <div className="space-y-5 text-left">
+          <div className="space-y-4 text-left">
             <h2 className="text-xl font-bold text-white text-center">Kura Sonuçları & Süre Planı</h2>
-            <div className="space-y-2.5">
-              {assignments.map((a) => (
-                <div key={a.userId} className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-4">
-                  <div>
-                    <p className="text-sm font-bold text-white">{a.userName}</p>
-                    <p className="text-xs text-indigo-400 mt-0.5">{winningSubject} — {a.topic}</p>
-                  </div>
-                  <div className="flex gap-2 text-[11px]">
-                    <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300">Çalışma: {a.studyMinutes} dk</span>
-                    <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400">Anlatım: {a.presentMinutes} dk</span>
-                  </div>
+            {acceptedParticipants.map((p) => (
+              <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-4">
+                <div>
+                  <p className="text-sm font-bold text-white">{p.name}</p>
+                  <p className="text-xs text-indigo-400 mt-0.5">{session.winningSubject} — {p.topic}</p>
                 </div>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => setPhase('prep')}
-              className="w-full inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm py-3.5 rounded-2xl transition"
-            >
-              <span>Anlatmaya Hazırım & Soru Hazırla</span>
-              <ArrowRight className="w-4 h-4" />
+                <div className="flex gap-2 text-[11px]">
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300">Çalışma: {session.studyMinutes} dk</span>
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400">Anlatım: {session.presentMinutes} dk</span>
+                </div>
+              </div>
+            ))}
+            <button type="button" onClick={() => socket.emit('classroom:set_phase', { roomId: session.roomId, phase: 'prep' })} className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm py-3.5 rounded-2xl">
+              Hazırlık ve Soru Ekleme Ekranına Geç
             </button>
           </div>
         )}
@@ -447,39 +512,34 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
     );
   }
 
-  // 4. ANLATMAYA HAZIRIM & 3'LÜ SORU EKLEME
-  if (phase === 'prep') {
-    const myQCount = myAssignment?.questions?.length || 0;
+  // 4. HAZIRLIK & 3'LÜ SORU EKLEME
+  if (session.phase === 'prep') {
+    const prepLeft = session.studyMinutes * 60 - elapsedSec;
     return (
       <div className="max-w-4xl mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
           <div>
             <span className="text-xs font-semibold text-indigo-400">Senin Konun</span>
-            <h2 className="text-xl font-bold text-white">{winningSubject} — {myAssignment?.topic}</h2>
+            <h2 className="text-xl font-bold text-white">{session.winningSubject} — {myParticipant?.topic}</h2>
           </div>
-          <span className="text-xs bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-3 py-1.5 rounded-xl font-semibold">
-            Hazırlanan Soru: {myQCount}
-          </span>
+          <div className="flex items-center gap-2 text-xs">
+            <span className="bg-amber-500/10 text-amber-300 border border-amber-500/20 px-3 py-1.5 rounded-xl font-semibold">Kalan: {formatTimer(prepLeft)}</span>
+            <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-3 py-1.5 rounded-xl font-semibold">Soru: {myParticipant?.questions?.length || 0}</span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
             <h3 className="text-xs font-bold text-white flex items-center gap-2"><Sparkles className="w-4 h-4 text-indigo-400" /> Yapay Zeka ile Soru Üret</h3>
-            <p className="text-[11px] text-slate-400">Konundan otomatik 5 şıklı ve çözümlü soru üret.</p>
             <div className="flex gap-2">
-              <button type="button" disabled={isGeneratingAi} onClick={() => handleAiGenerate(5)} className="flex-1 bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/30 text-indigo-200 text-xs font-semibold py-2.5 rounded-xl transition">
-                {isGeneratingAi ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : '+5 Soru Üret'}
-              </button>
-              <button type="button" disabled={isGeneratingAi} onClick={() => handleAiGenerate(10)} className="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold py-2.5 rounded-xl transition">
-                +10 Soru Üret
-              </button>
+              <button type="button" disabled={isGeneratingAi} onClick={() => handleAiGenerate(5)} className="flex-1 bg-indigo-600/20 border border-indigo-500/30 text-indigo-200 text-xs font-semibold py-2.5 rounded-xl">{isGeneratingAi ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : '+5 Soru'}</button>
+              <button type="button" disabled={isGeneratingAi} onClick={() => handleAiGenerate(10)} className="flex-1 bg-indigo-600 text-white text-xs font-semibold py-2.5 rounded-xl">+10 Soru</button>
             </div>
           </div>
-
           <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
             <h3 className="text-xs font-bold text-white flex items-center gap-2"><UploadCloud className="w-4 h-4 text-emerald-400" /> Test Kitabından Yükle</h3>
-            <label className="block border-2 border-dashed border-slate-700 hover:border-emerald-500 rounded-xl p-4 text-center cursor-pointer text-xs text-slate-300 transition">
-              {isScanning ? 'Sayfalar taranıyor...' : 'Fotoğraf Seç (Çoklu)'}
+            <label className="block border-2 border-dashed border-slate-700 hover:border-emerald-500 rounded-xl p-3.5 text-center cursor-pointer text-xs text-slate-300">
+              {isScanning ? 'Taranıyor...' : 'Fotoğraf Seç (Çoklu)'}
               <input type="file" multiple accept="image/*" onChange={handleUploadPages} className="hidden" />
             </label>
           </div>
@@ -487,7 +547,7 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
 
         <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
           <h3 className="text-xs font-bold text-white flex items-center gap-2"><Plus className="w-4 h-4 text-amber-400" /> Kendi Sorunu Yaz</h3>
-          <textarea value={manualStem} onChange={(e) => setManualStem(e.target.value)} placeholder="Soru metnini yaz..." rows={2} className="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs text-white outline-none focus:border-indigo-500" />
+          <textarea value={manualStem} onChange={(e) => setManualStem(e.target.value)} placeholder="Soru metni..." rows={2} className="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs text-white" />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {manualOpts.map((opt, idx) => (
               <div key={idx} className="flex items-center gap-2">
@@ -496,138 +556,122 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
               </div>
             ))}
           </div>
-          <button type="button" onClick={handleAddManualQuestion} className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold">Soruyu Havuza Ekle</button>
+          <button type="button" onClick={handleAddManualQuestion} className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold">Soruyu Havuza Ekle</button>
         </div>
 
-        <button
-          type="button"
-          onClick={handleReadyToPresent}
-          className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm py-3.5 rounded-2xl transition"
-        >
-          <Mic className="w-4 h-4" />
-          <span>Anlatıma Başla ({allQuizQuestions.length} soru hazır)</span>
-        </button>
+        <div className="flex flex-wrap gap-3">
+          <button type="button" onClick={() => socket.emit('classroom:mark_ready', { roomId: session.roomId, userId: currentUser.id })} className="flex-1 bg-indigo-600/20 border border-indigo-500/40 text-indigo-200 font-bold text-xs py-3.5 rounded-2xl">
+            {myParticipant?.ready ? 'Hazırsın!' : 'Anlatmaya Hazırım'}
+          </button>
+          {isHost && (
+            <button type="button" onClick={() => socket.emit('classroom:set_phase', { roomId: session.roomId, phase: 'live', activePresenterIdx: 0 })} className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm py-3.5 rounded-2xl">
+              Canlı Anlatımı Başlat ({allQuizQuestions.length} soru)
+            </button>
+          )}
+        </div>
       </div>
     );
   }
 
-  // 5. CANLI ANLATIM & HAYALET "ANLAMADIM" KUTUSU
-  if (phase === 'live') {
+  // 5. CANLI ANLATIM: ANLATICI = AKILLI TAHTA | DİNLEYİCİ = İZLE + HAYALET "ANLAMADIM"
+  if (session.phase === 'live') {
+    const liveLeft = session.presentMinutes * 60 - elapsedSec;
     return (
-      <div className="max-w-4xl mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-6">
+      <div className="max-w-6xl mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-5 md:p-7 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
           <div>
             <span className="text-xs font-semibold text-emerald-400 flex items-center gap-1.5">
-              <Mic className="w-3.5 h-3.5" /> Anlatıcı: {activePresenter?.userName}
+              <Mic className="w-3.5 h-3.5" /> Anlatıcı: {activePresenter?.name} {isMePresenting ? '(Sen)' : ''}
             </span>
-            <h2 className="text-xl font-bold text-white mt-0.5">{winningSubject} — {activePresenter?.topic}</h2>
+            <h2 className="text-xl font-bold text-white mt-0.5">{session.winningSubject} — {activePresenter?.topic}</h2>
           </div>
-          <span className="inline-flex items-center gap-1.5 text-[11px] bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl text-slate-400">
-            <EyeOff className="w-3.5 h-3.5" />
-            Hayalet kutu anlatıcıdan gizli
-          </span>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="bg-amber-500/10 text-amber-300 border border-amber-500/20 px-3 py-1.5 rounded-xl font-semibold">Süre: {formatTimer(liveLeft)}</span>
+            <button type="button" onClick={() => setMicOn((v) => !v)} className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-semibold ${micOn ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' : 'bg-rose-500/15 border-rose-500/30 text-rose-300'}`}>
+              {micOn ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+              {micOn ? 'Mikrofon Açık' : 'Kapalı'}
+            </button>
+            <span className="inline-flex items-center gap-1.5 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl text-slate-400">
+              <EyeOff className="w-3.5 h-3.5" /> Hayalet kutu gizli
+            </span>
+          </div>
         </div>
 
-        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-6 text-center space-y-4">
-          <p className="text-sm text-slate-300">
-            Konu anlatılırken anlamadığın bir yer olursa aşağıdaki butona bas; notun <strong className="text-white">hayalet kutuda</strong> birikir ve ders bölünmeden anlatım bitince açılır.
-          </p>
+        {/* Büyük Akıllı Tahta */}
+        <SmartBoard roomId={session.roomId} canDraw={isMePresenting} />
 
-          <button
-            type="button"
-            onClick={() => setShowNotUnderstoodBox((v) => !v)}
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/40 text-amber-300 font-bold text-sm transition"
-          >
-            <HelpCircle className="w-4 h-4" />
-            <span>Anlamadım (Not İlet)</span>
-          </button>
-
-          {showNotUnderstoodBox && (
-            <div className="max-w-lg mx-auto text-left space-y-2 pt-2">
-              <textarea
-                value={doubtText}
-                onChange={(e) => setDoubtText(e.target.value)}
-                placeholder="Hangi noktayı anlamadığını kısaca yaz..."
-                rows={2}
-                className="w-full rounded-xl bg-slate-950 border border-amber-500/40 p-3 text-xs text-white outline-none"
-              />
-              <button
-                type="button"
-                onClick={handleSendGhostDoubt}
-                className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold"
-              >
-                Hayalet Kutuya İlet
+        {/* Alt Alan: Anlatıcıda sadece kontrol butonları, Dinleyicide "Anlamadım" */}
+        {!isMePresenting ? (
+          <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-slate-300">Takıldığın bir nokta olursa yaz; anlatım bölünmesin diye ders bitince toplu açılır.</p>
+              <button type="button" onClick={() => setShowNotUnderstoodBox((v) => !v)} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/40 text-amber-300 font-bold text-xs">
+                <HelpCircle className="w-4 h-4" /> Anlamadım (Not İlet)
               </button>
             </div>
-          )}
-        </div>
-
-        <div className="flex flex-wrap gap-3 justify-between">
-          {activePresenterIdx < assignments.length - 1 ? (
-            <button
-              type="button"
-              onClick={() => setActivePresenterIdx((i) => i + 1)}
-              className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
-            >
-              Sıradaki Anlatıcıya Geç
+            {showNotUnderstoodBox && (
+              <div className="flex gap-2">
+                <input value={doubtText} onChange={(e) => setDoubtText(e.target.value)} placeholder="Anlamadığın yeri kısaca yaz..." className="flex-1 rounded-xl bg-slate-950 border border-amber-500/40 px-3 py-2 text-xs text-white" />
+                <button type="button" onClick={handleSendGhostDoubt} className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold">İlet</button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            {(session.activePresenterIdx || 0) < acceptedParticipants.length - 1 ? (
+              <button type="button" onClick={() => socket.emit('classroom:set_phase', { roomId: session.roomId, phase: 'live', activePresenterIdx: (session.activePresenterIdx || 0) + 1 })} className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">
+                Sıradaki Anlatıcıya Geç
+              </button>
+            ) : <div />}
+            <button type="button" disabled={isFinishingLesson} onClick={handleFinishLesson} className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">
+              {isFinishingLesson && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>Dersi Bitir ve Soruları Grupla</span>
             </button>
-          ) : (
-            <div />
-          )}
-          <button
-            type="button"
-            onClick={handleFinishLesson}
-            className="px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
-          >
-            {isMePresenting ? 'Dersi Bitir ve Soruları Aç' : 'Anlatımı Bitir & Soru-Cevaba Geç'}
-          </button>
-        </div>
+          </div>
+        )}
       </div>
     );
   }
 
-  // 6. DERS BİTTİ → SORU-CEVAP PANELİ (HAYALET SORULAR AÇILIR)
-  if (phase === 'qna') {
+  // 6. SOHBET & AI GRUPLANMIŞ SORULAR PANELİ
+  if (session.phase === 'qna') {
+    const groups = session.groupedDoubts || [];
+    const needsExtra = groups.filter((g) => (g.notUnderstoodIds || []).length > 0);
     return (
       <div className="max-w-4xl mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-6">
         <div>
-          <span className="text-xs font-semibold text-amber-400">Ders Bitti • Sohbet Paneli Açık</span>
-          <h2 className="text-xl font-bold text-white mt-0.5">Biriken Sorular & Anlaşıldı Oylaması</h2>
-          <p className="text-xs text-slate-400 mt-1">Öğretmen soruları sözlü/yazılı cevaplar; anlaşılmayanlar en sonda ekstra tekrara alınır.</p>
+          <span className="text-xs font-semibold text-amber-400">Ders Bitti • Sohbet & Soru-Cevap Paneli</span>
+          <h2 className="text-xl font-bold text-white mt-0.5">AI Tarafından Gruplanmış Sorular</h2>
+          <p className="text-xs text-slate-400 mt-1">Aynı veya benzer sorular tek kart altında toplandı. Çoğunluk anladıktan sonra hâlâ anlamayanlar ekstra tekrara alınır.</p>
         </div>
 
-        {ghostDoubts.length === 0 ? (
+        {groups.length === 0 ? (
           <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-2xl p-6 text-center text-xs text-emerald-300">
-            Hiç hayalet soru gelmedi! Doğrudan ortak teste geçebilirsiniz.
+            Hayalet kutuya soru gelmedi! Doğrudan ortak teste geçebilirsiniz.
           </div>
         ) : (
           <div className="space-y-3">
-            {ghostDoubts.map((d) => (
-              <div key={d.id} className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-white flex items-center gap-1.5"><MessageSquare className="w-3.5 h-3.5 text-amber-400" /> {d.userName} ({d.topic})</span>
-                  <span className="text-[11px] text-slate-400">Anladım: {d.understoodIds.length} • Anlamadım: {d.notUnderstoodIds.length}</span>
+            {groups.map((g) => (
+              <div key={g.id} className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-white flex items-center gap-1.5">
+                    <MessageSquare className="w-3.5 h-3.5 text-amber-400" /> {g.topic || 'Genel'}
+                    <span className="ml-1 px-2 py-0.5 rounded-lg bg-indigo-500/20 text-indigo-300">{g.count} kişi sordu</span>
+                  </span>
+                  <span className="text-[11px] text-slate-400">Anladım: {(g.understoodIds || []).length} • Anlamadım: {(g.notUnderstoodIds || []).length}</span>
                 </div>
-                <p className="text-sm text-slate-200">{d.text}</p>
+                <p className="text-sm text-slate-100 font-medium">{g.title}</p>
                 <div className="flex gap-2">
-                  <button type="button" onClick={() => handleMarkDoubtFeedback(d.id, true)} className="px-3.5 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 text-xs font-semibold border border-emerald-500/30">
-                    Anladım
-                  </button>
-                  <button type="button" onClick={() => handleMarkDoubtFeedback(d.id, false)} className="px-3.5 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 text-xs font-semibold border border-rose-500/30">
-                    Hâlâ Anlamadım
-                  </button>
+                  <button type="button" onClick={() => socket.emit('classroom:doubt_feedback', { roomId: session.roomId, groupId: g.id, userId: currentUser.id, understood: true })} className="px-3.5 py-1.5 rounded-xl bg-emerald-600/20 text-emerald-300 text-xs font-semibold border border-emerald-500/30">Anladım</button>
+                  <button type="button" onClick={() => socket.emit('classroom:doubt_feedback', { roomId: session.roomId, groupId: g.id, userId: currentUser.id, understood: false })} className="px-3.5 py-1.5 rounded-xl bg-rose-600/20 text-rose-300 text-xs font-semibold border border-rose-500/30">Hâlâ Anlamadım</button>
                 </div>
               </div>
             ))}
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => setPhase(needsExtraReview.length > 0 ? 'extra_review' : 'quiz')}
-          className="w-full inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm py-3.5 rounded-2xl transition"
-        >
-          <span>{needsExtraReview.length > 0 ? `Ekstra Tekrara Geç (${needsExtraReview.length})` : 'Ortak Teste Geç'}</span>
+        <button type="button" onClick={() => socket.emit('classroom:set_phase', { roomId: session.roomId, phase: needsExtra.length > 0 ? 'extra_review' : 'quiz' })} className="w-full inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm py-3.5 rounded-2xl">
+          <span>{needsExtra.length > 0 ? `Ekstra Tekrara Geç (${needsExtra.length})` : 'Ortak Teste Geç'}</span>
           <ArrowRight className="w-4 h-4" />
         </button>
       </div>
@@ -635,109 +679,70 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
   }
 
   // 7. EKSTRA TEKRAR
-  if (phase === 'extra_review') {
+  if (session.phase === 'extra_review') {
+    const needsExtra = (session.groupedDoubts || []).filter((g) => (g.notUnderstoodIds || []).length > 0);
     return (
       <div className="max-w-3xl mx-auto bg-[#161920] border border-amber-500/30 rounded-3xl p-6 md:p-8 space-y-5">
         <h2 className="text-xl font-bold text-white">Ekstra Tekrar Kuyruğu</h2>
-        <p className="text-xs text-slate-400">Çoğunluk anladıktan sonra hâlâ soru işareti kalan noktalar aşağıda toplandı:</p>
         <div className="space-y-2.5">
-          {needsExtraReview.map((d) => (
-            <div key={d.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-              <p className="text-xs font-bold text-amber-300">{d.topic} — {d.userName}</p>
-              <p className="text-sm text-white mt-1">{d.text}</p>
+          {needsExtra.map((g) => (
+            <div key={g.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+              <p className="text-xs font-bold text-amber-300">{g.topic} • {g.count} kişi</p>
+              <p className="text-sm text-white mt-1">{g.title}</p>
             </div>
           ))}
         </div>
-        <button
-          type="button"
-          onClick={() => setPhase('quiz')}
-          className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm py-3.5 rounded-2xl transition"
-        >
-          <Play className="w-4 h-4" />
-          <span>Tekrar Tamamlandı, Teste Başla</span>
+        <button type="button" onClick={() => socket.emit('classroom:set_phase', { roomId: session.roomId, phase: 'quiz' })} className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm py-3.5 rounded-2xl">
+          <Play className="w-4 h-4" /> Tekrar Tamamlandı, Teste Başla
         </button>
       </div>
     );
   }
 
   // 8. ORTAK TEST
-  if (phase === 'quiz') {
-    const q = allQuizQuestions[quizIdx];
-    if (!q) {
-      return (
-        <div className="max-w-lg mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-8 text-center space-y-4">
-          <Award className="w-10 h-10 text-emerald-400 mx-auto" />
-          <h2 className="text-xl font-bold text-white">Grup Çalışması Tamamlandı!</h2>
-          <p className="text-xs text-slate-400">Test için havuzda soru bulunmadığından oturum kapatıldı.</p>
-          <button type="button" onClick={() => setPhase('setup')} className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">Yeni Grup Kur</button>
-        </div>
-      );
-    }
-    const answered = quizAnswers[quizIdx] !== undefined;
+  const q = allQuizQuestions[quizIdx];
+  if (!q) {
     return (
-      <div className="max-w-3xl mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-5">
-        <div className="flex justify-between text-xs text-slate-400">
-          <span>{q.topic} ({q.author})</span>
-          <span>Soru {quizIdx + 1} / {allQuizQuestions.length}</span>
-        </div>
-        <p className="text-sm font-medium text-white leading-relaxed">{q.text}</p>
-        <div className="space-y-2">
-          {q.options.map((opt, idx) => {
-            const isPicked = quizSelected === idx;
-            const isCorrect = idx === q.correctIndex;
-            let cls = 'bg-slate-900 border-slate-800 text-slate-200 hover:border-indigo-500';
-            if (answered && isCorrect) cls = 'bg-emerald-500/15 border-emerald-500 text-emerald-300';
-            else if (answered && isPicked && !isCorrect) cls = 'bg-rose-500/15 border-rose-500 text-rose-300';
-            else if (isPicked) cls = 'bg-indigo-600/20 border-indigo-500 text-white';
-            return (
-              <button
-                key={idx}
-                type="button"
-                disabled={answered}
-                onClick={() => setQuizSelected(idx)}
-                className={`w-full text-left px-4 py-3 rounded-xl border text-xs transition ${cls}`}
-              >
-                {opt}
-              </button>
-            );
-          })}
-        </div>
-        {answered && (
-          <div className="bg-indigo-500/10 border border-indigo-500/30 rounded-2xl p-4 text-xs text-indigo-200">
-            <strong>Açıklama:</strong> {q.explanation}
-          </div>
-        )}
-        <div className="flex justify-end gap-2">
-          {!answered ? (
-            <button
-              type="button"
-              disabled={quizSelected === null}
-              onClick={() => setQuizAnswers((p) => ({ ...p, [quizIdx]: quizSelected }))}
-              className="px-5 py-2.5 rounded-xl bg-indigo-600 disabled:opacity-50 text-white text-xs font-bold"
-            >
-              Cevabı Onayla
-            </button>
-          ) : quizIdx < allQuizQuestions.length - 1 ? (
-            <button
-              type="button"
-              onClick={() => { setQuizIdx((i) => i + 1); setQuizSelected(null); }}
-              className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
-            >
-              Sonraki Soru
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setPhase('setup')}
-              className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
-            >
-              Bitir ve Başa Dön
-            </button>
-          )}
-        </div>
+      <div className="max-w-lg mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-8 text-center space-y-4">
+        <Award className="w-10 h-10 text-emerald-400 mx-auto" />
+        <h2 className="text-xl font-bold text-white">Grup Çalışması Tamamlandı!</h2>
+        <button type="button" onClick={() => { setSession(null); onSetActiveRoomId?.(null); }} className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">Yeni Grup Kur</button>
       </div>
     );
   }
-
-  return null;
+  const answered = quizAnswers[quizIdx] !== undefined;
+  return (
+    <div className="max-w-3xl mx-auto bg-[#161920] border border-slate-800 rounded-3xl p-6 md:p-8 space-y-5">
+      <div className="flex justify-between text-xs text-slate-400">
+        <span>{q.topic} ({q.author})</span>
+        <span>Soru {quizIdx + 1} / {allQuizQuestions.length}</span>
+      </div>
+      <p className="text-sm font-medium text-white leading-relaxed">{q.text}</p>
+      <div className="space-y-2">
+        {q.options.map((opt, idx) => {
+          const isPicked = quizSelected === idx;
+          const isCorrect = idx === q.correctIndex;
+          let cls = 'bg-slate-900 border-slate-800 text-slate-200 hover:border-indigo-500';
+          if (answered && isCorrect) cls = 'bg-emerald-500/15 border-emerald-500 text-emerald-300';
+          else if (answered && isPicked && !isCorrect) cls = 'bg-rose-500/15 border-rose-500 text-rose-300';
+          else if (isPicked) cls = 'bg-indigo-600/20 border-indigo-500 text-white';
+          return (
+            <button key={idx} type="button" disabled={answered} onClick={() => setQuizSelected(idx)} className={`w-full text-left px-4 py-3 rounded-xl border text-xs transition ${cls}`}>
+              {opt}
+            </button>
+          );
+        })}
+      </div>
+      {answered && <div className="bg-indigo-500/10 border border-indigo-500/30 rounded-2xl p-4 text-xs text-indigo-200"><strong>Açıklama:</strong> {q.explanation}</div>}
+      <div className="flex justify-end gap-2">
+        {!answered ? (
+          <button type="button" disabled={quizSelected === null} onClick={() => setQuizAnswers((p) => ({ ...p, [quizIdx]: quizSelected }))} className="px-5 py-2.5 rounded-xl bg-indigo-600 disabled:opacity-50 text-white text-xs font-bold">Cevabı Onayla</button>
+        ) : quizIdx < allQuizQuestions.length - 1 ? (
+          <button type="button" onClick={() => { setQuizIdx((i) => i + 1); setQuizSelected(null); }} className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">Sonraki Soru</button>
+        ) : (
+          <button type="button" onClick={() => { setSession(null); onSetActiveRoomId?.(null); }} className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">Bitir ve Başa Dön</button>
+        )}
+      </div>
+    </div>
+  );
 }
