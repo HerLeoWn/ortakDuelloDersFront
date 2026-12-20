@@ -280,16 +280,19 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
       onNotify?.('Grup oturumu iptal edildi.');
     };
     const onGhostSaved = () => onNotify?.('Sorun hayalet kutuya kaydedildi. Anlatım bitince açılacak.');
+    const onNotAllReady = ({ readyCount, totalCount } = {}) => onNotify?.(`Tüm katılımcılar hazır değil (${readyCount}/${totalCount}). Herkes "Anlatmaya Hazırım" dediğinde başlayabilirsiniz.`);
 
     socket.on('classroom:session_sync', onSync);
     socket.on('classroom:group_cancelled', onCancelled);
     socket.on('classroom:ghost_saved', onGhostSaved);
+    socket.on('classroom:not_all_ready', onNotAllReady);
     if (activeRoomId) socket.emit('classroom:join_room', { roomId: activeRoomId });
 
     return () => {
       socket.off('classroom:session_sync', onSync);
       socket.off('classroom:group_cancelled', onCancelled);
       socket.off('classroom:ghost_saved', onGhostSaved);
+      socket.off('classroom:not_all_ready', onNotAllReady);
     };
   }, [activeRoomId, currentUser?.id, onNotify, onSetActiveRoomId]);
 
@@ -468,6 +471,8 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
   if (session.phase === 'prep') {
     const prepLeft = session.studyMinutes * 60 - elapsedSec;
     const isMyReady = !!myParticipant?.ready;
+    const readyCount = acceptedParticipants.filter((p) => !!p.ready).length;
+    const allReady = acceptedParticipants.length > 0 && readyCount === acceptedParticipants.length;
     return (
       <div className="max-w-4xl mx-auto">
         {renderCancelBar()}
@@ -539,7 +544,22 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
             }} className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold">Soruyu Havuza Ekle</button>
           </div>
 
-          <div className="flex flex-wrap gap-3 pt-2">
+          <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-3.5 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-300">Katılımcı Hazırlık Durumu</span>
+              <span className={`font-bold ${allReady ? 'text-emerald-400' : 'text-amber-300'}`}>{readyCount} / {acceptedParticipants.length} Hazır</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {acceptedParticipants.map((p) => (
+                <span key={p.id} className={`inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-lg border ${p.ready ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-950 text-slate-400 border-slate-800'}`}>
+                  {p.ready ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Clock className="w-3.5 h-3.5" />}
+                  {p.name}: {p.ready ? 'Hazır' : 'Hazırlanıyor'}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3 pt-1">
             <button
               type="button"
               onClick={() => socket.emit('classroom:mark_ready', { roomId: session.roomId, userId: currentUser.id })}
@@ -551,11 +571,11 @@ export default function GroupClassroomView({ currentUser, friends = [], onlineUs
             {isHost && (
               <button
                 type="button"
-                disabled={!isMyReady}
+                disabled={!allReady}
                 onClick={() => socket.emit('classroom:set_phase', { roomId: session.roomId, phase: 'live', activePresenterIdx: 0 })}
                 className="flex-1 min-w-[200px] bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold text-sm py-3.5 rounded-2xl transition"
               >
-                {isMyReady ? 'Canlı Anlatımı Başlat' : 'Önce "Anlatmaya Hazırım"a Tıkla'}
+                {allReady ? 'Canlı Anlatımı Başlat' : `Diğer Katılımcılar Bekleniyor (${readyCount}/${acceptedParticipants.length})`}
               </button>
             )}
           </div>
