@@ -27,6 +27,14 @@ export default function CoStudyArena({
     })
   );
 
+
+  const [stage, setStage] = useState('invite_topics');
+  const [roomId, setRoomId] = useState(null);
+  const [roomData, setRoomData] = useState(null);
+  const [selectedFriend, setSelectedFriend] = useState(null);
+  const [showFriendPicker, setShowFriendPicker] = useState(false);
+  const [partnerConnBanner, setPartnerConnBanner] = useState(null);
+
   useEffect(() => {
     if (!roomId) return;
     setClassroomSession((prev) =>
@@ -57,12 +65,6 @@ export default function CoStudyArena({
     return unbind;
   }, []);
 
-  const [stage, setStage] = useState('invite_topics');
-  const [roomId, setRoomId] = useState(null);
-  const [roomData, setRoomData] = useState(null);
-  const [selectedFriend, setSelectedFriend] = useState(null);
-  const [showFriendPicker, setShowFriendPicker] = useState(false);
-  const [partnerConnBanner, setPartnerConnBanner] = useState(null);
 
   const dynamicTopics = useMemo(() => {
     const list = new Set();
