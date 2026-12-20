@@ -63,7 +63,19 @@ export default function CoStudyArena({
     const unbind = bindClassroomListeners({
       [CLASSROOM_EVENTS.STATE_SYNC]: (nextSession) => {
         if (nextSession && typeof nextSession === 'object') {
-          setClassroomSession(nextSession);
+          setClassroomSession((prev) => ({
+            ...createClassroomSession({
+              sessionId: nextSession.sessionId || prev.sessionId || "default_room",
+              topic: nextSession.topic || prev.topic || "Genel",
+              presenterId: nextSession.presenterId ?? prev.presenterId ?? null,
+            }),
+            ...nextSession,
+            prePoolQuestions: Array.isArray(nextSession.prePoolQuestions) ? nextSession.prePoolQuestions : [],
+            questionPool: Array.isArray(nextSession.questionPool) ? nextSession.questionPool : [],
+            groupedCards: Array.isArray(nextSession.groupedCards) ? nextSession.groupedCards : [],
+            laterQueue: Array.isArray(nextSession.laterQueue) ? nextSession.laterQueue : [],
+            quizDraft: Array.isArray(nextSession.quizDraft) ? nextSession.quizDraft : [],
+          }));
         }
       },
     });
