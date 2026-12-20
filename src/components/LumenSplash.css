@@ -1,0 +1,126 @@
+.lumen-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background-color: #050811;
+  background-image:
+    radial-gradient(circle at 50% 48%, rgba(56, 189, 248, 0.16), rgba(124, 58, 237, 0.08) 34%, transparent 62%),
+    linear-gradient(rgba(148, 163, 184, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 44px 44px, 44px 44px;
+  clip-path: inset(0% 0% 0% 0%);
+  transition: clip-path 0.65s cubic-bezier(.77, 0, .175, 1), opacity 0.45s ease;
+}
+.lumen-splash.is-leaving {
+  clip-path: inset(0% 50% 0% 50%);
+  opacity: 0;
+  pointer-events: none;
+}
+.lumen-opt-stage {
+  position: relative;
+  width: 680px;
+  max-width: 96vw;
+  height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lumen-opt-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.lumen-beam {
+  stroke-dasharray: 260;
+  stroke-dashoffset: 260;
+  animation: lumenBeamDraw 0.9s ease forwards, lumenBeamFade 0.55s ease 2.0s forwards;
+}
+.lumen-hex-cage {
+  transform-origin: 340px 180px;
+  opacity: 0;
+  animation: lumenCageIn 0.7s ease 0.1s forwards, lumenCageSpin 14s linear infinite, lumenCageOut 0.5s ease 1.85s forwards;
+}
+.lumen-dial-ring {
+  transform-origin: 340px 180px;
+  opacity: 0;
+  transform: scale(0.86) rotate(-35deg);
+  animation: lumenDialIn 0.9s cubic-bezier(.16, 1, .3, 1) 1.1s forwards, lumenDialSpin 18s linear 2.0s infinite;
+}
+.lumen-glow-halo {
+  position: absolute;
+  width: 210px;
+  height: 210px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, rgba(56, 189, 248, 0.38), rgba(167, 139, 250, 0.42), rgba(52, 211, 153, 0.32), rgba(56, 189, 248, 0.38));
+  filter: blur(28px);
+  opacity: 0;
+  animation: lumenHaloIn 1.05s ease 1.25s forwards;
+}
+.lumen-disc-node {
+  position: absolute;
+  width: 46px;
+  height: 46px;
+  margin: -23px 0 0 -23px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 13, 25, 0.76);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  opacity: 0;
+  animation: lumenDiscIn 0.55s cubic-bezier(.16, 1, .3, 1) var(--d) forwards,
+             lumenDiscPull 0.75s cubic-bezier(.7, 0, .2, 1) 1.25s forwards;
+}
+.lumen-disc-node svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: #38bdf8;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.lumen-opt-logo {
+  position: relative;
+  z-index: 6;
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  opacity: 0;
+  animation: lumenLogoRise 1.05s cubic-bezier(.16, 1, .3, 1) 1.25s forwards;
+}
+.lumen-opt-caption { display: flex; flex-direction: column; align-items: center; gap: 8px; z-index: 6; }
+.lumen-opt-brand { font-size: 24px; font-weight: 800; letter-spacing: 10px; color: #f8fafc; }
+.lumen-opt-bar { width: 220px; height: 2px; background: rgba(148, 163, 184, 0.2); border-radius: 999px; overflow: hidden; }
+.lumen-opt-bar span {
+  display: block;
+  width: 45%;
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #34d399);
+  animation: lumenBarSlide 1.4s ease-in-out infinite;
+}
+.lumen-opt-sub {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 3px;
+  color: #94a3b8;
+}
+@keyframes lumenBeamDraw { to { stroke-dashoffset: 0; opacity: 0.72; } }
+@keyframes lumenBeamFade { to { opacity: 0; } }
+@keyframes lumenCageIn { to { opacity: 0.85; } }
+@keyframes lumenCageSpin { to { transform: rotate(360deg); } }
+@keyframes lumenCageOut { to { opacity: 0; transform: scale(1.15); } }
+@keyframes lumenDialIn { to { opacity: 0.95; transform: scale(1) rotate(0deg); } }
+@keyframes lumenDialSpin { to { transform: scale(1) rotate(360deg); } }
+@keyframes lumenHaloIn { to { opacity: 0.75; transform: scale(1); } }
+@keyframes lumenDiscIn { to { opacity: 1; transform: scale(1); } }
+@keyframes lumenDiscPull { to { opacity: 0; transform: translate(var(--tx), var(--ty)) scale(0.2); filter: blur(4px); } }
+@keyframes lumenLogoRise {
+  0% { opacity: 0; transform: scale(0.45); filter: brightness(2.2); }
+  55% { opacity: 1; transform: scale(1.16); filter: brightness(1.45) drop-shadow(0 0 34px rgba(56, 189, 248, 0.9)); }
+  100% { opacity: 1; transform: scale(1); filter: brightness(1.08) drop-shadow(0 0 24px rgba(129, 140, 248, 0.7)); }
+}
+@keyframes lumenBarSlide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(320%); }
+}
