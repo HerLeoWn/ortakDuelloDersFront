@@ -2,6 +2,9 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { socket, apiUpload, apiRequest } from '../../services/socket';
 import CoinTossModal from './CoinTossModal';
 import DrawingCanvas from './DrawingCanvas';
+import ClassroomModePanel from './ClassroomModePanel';
+import { createClassroomSession } from '../../utils/classroomState';
+import { CLASSROOM_EVENTS, bindClassroomListeners, emitClassroomEvent } from '../../services/classroomSocket';
 import QuestionTimerBar from './QuestionTimerBar';
 import TopicSelector from '../ui/TopicSelector';
 import OcrPreviewModal from './OcrPreviewModal';
@@ -15,6 +18,45 @@ export default function CoStudyArena({
   currentUser, friends, onlineUserIds, incomingInvite,
   recoveredRoom, onClearRecoveredRoom, onClearInvite, onNavigateFriends, onNotify
 }) {
+  const [showClassroomMode, setShowClassroomMode] = useState(false);
+  const [classroomSession, setClassroomSession] = useState(() =>
+    createClassroomSession({
+      sessionId: 'default_room',
+      topic: 'Genel',
+      presenterId: null,
+    })
+  );
+
+  useEffect(() => {
+    if (!roomId) return;
+    setClassroomSession((prev) =>
+      prev.sessionId === roomId
+        ? prev
+        : createClassroomSession({
+            sessionId: roomId,
+            topic: myTopic || prev.topic || 'Genel',
+            presenterId: prev.presenterId || currentUser?.id || null,
+          })
+    );
+    emitClassroomEvent(CLASSROOM_EVENTS.JOIN, {
+      roomId,
+      userId: currentUser?.id,
+      userName: currentUser?.name || currentUser?.username || 'Katılımcı',
+      role: 'student',
+    });
+  }, [roomId, myTopic, currentUser?.id, currentUser?.name, currentUser?.username]);
+
+  useEffect(() => {
+    const unbind = bindClassroomListeners({
+      [CLASSROOM_EVENTS.STATE_SYNC]: (nextSession) => {
+        if (nextSession && typeof nextSession === 'object') {
+          setClassroomSession(nextSession);
+        }
+      },
+    });
+    return unbind;
+  }, []);
+
   const [stage, setStage] = useState('invite_topics');
   const [roomId, setRoomId] = useState(null);
   const [roomData, setRoomData] = useState(null);
@@ -45,6 +87,8 @@ export default function CoStudyArena({
   useEffect(() => { if (dynamicTopics.length > 0 && !myTopic) setMyTopic(dynamicTopics[0]); }, [dynamicTopics, myTopic]);
 
   const [isScanning, setIsScanning] = useState(false);
+  const [isGeneratingAi, setIsGeneratingAi] = useState(false);
+  const [aiError, setAiError] = useState(null);
   const [myQueuedQuestions, setMyQueuedQuestions] = useState([]);
   const [myQuestionsSubmitted, setMyQuestionsSubmitted] = useState(false);
   const [showOcrPreview, setShowOcrPreview] = useState(false);
@@ -221,7 +265,31 @@ export default function CoStudyArena({
     } catch (err) { console.error(err); } finally { setIsScanning(false); e.target.value = ''; }
   };
 
-  const handleSubmitQueuedQuestions = () => {
+  const handleGenerateAiQuestions = async (requestedCount) => {
+    const remaining = Math.max(0, 20 - myQueuedQuestions.length);
+    if (remaining === 0 || isGeneratingAi) return;
+    const count = Math.min(remaining, requestedCount || remaining);
+    setAiError(null);
+    setIsGeneratingAi(true);
+    try {
+      const data = await apiRequest('/api/ocr/generate', {
+        method: 'POST',
+        body: JSON.stringify({
+          ownerName: currentUser.name,
+          topicName: topicQueue[activeRound] || myTopic,
+          count,
+        }),
+      });
+      setMyQueuedQuestions((prev) => [...prev, ...(data.questions || [])].slice(0, 20));
+    } catch (err) {
+      console.error(err);
+      setAiError('Sorular üretilemedi, tekrar dener misin?');
+    } finally {
+      setIsGeneratingAi(false);
+    }
+  };
+
+    const handleSubmitQueuedQuestions = () => {
     if (myQueuedQuestions.length === 0) return;
     setMyQuestionsSubmitted(true);
     socket.emit('submit_scanned_questions', { roomId, userId: currentUser.id, questions: myQueuedQuestions });
@@ -438,6 +506,45 @@ export default function CoStudyArena({
                     <span className="text-xs font-semibold text-white block">{isScanning ? 'Sayfalar Taranıyor...' : 'Sayfa Ekle (Çoklu Seçim)'}</span>
                     <input type="file" multiple accept="image/*" onChange={handleAddPagesToQueue} className="hidden" />
                   </label>
+                  {myQueuedQuestions.length < 20 && (
+                    <div className="rounded-2xl border border-indigo-500/20 bg-indigo-500/5 p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-300">
+                          <Sparkles className="w-3.5 h-3.5" />
+                          Dosyan yok mu? Yapay Zeka üretsin
+                        </span>
+                        <span className="text-slate-400">Opsiyonel</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {[5, 10].map((n) => {
+                          const disabled = isGeneratingAi || isScanning || (20 - myQueuedQuestions.length) < 1;
+                          const labelCount = Math.min(n, 20 - myQueuedQuestions.length);
+                          return (
+                            <button
+                              key={n}
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => handleGenerateAiQuestions(labelCount)}
+                              className="flex-1 min-w-[96px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/30 disabled:opacity-50 px-3 py-2 text-[11px] font-semibold text-indigo-200 transition"
+                            >
+                              {isGeneratingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                              <span>+{labelCount} Soru</span>
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          disabled={isGeneratingAi || isScanning}
+                          onClick={() => handleGenerateAiQuestions(20 - myQueuedQuestions.length)}
+                          className="flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-2 text-[11px] font-semibold text-white transition"
+                        >
+                          {isGeneratingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                          <span>{isGeneratingAi ? 'Üretiliyor...' : `Tamamla (${20 - myQueuedQuestions.length})`}</span>
+                        </button>
+                      </div>
+                      {aiError && <p className="text-[11px] text-rose-400">{aiError}</p>}
+                    </div>
+                  )}
                   {myQueuedQuestions.length > 0 && (
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between text-xs text-emerald-400 bg-emerald-500/10 px-3 py-2 rounded-xl">
@@ -634,7 +741,43 @@ export default function CoStudyArena({
         )}
         {!bothAnswered && <div className="mt-5 flex items-center justify-end gap-1.5 text-xs text-slate-500"><Lock className="w-3.5 h-3.5" /><span>İki kişi de soruyu bitirmeden sonraki soruya geçilemez</span></div>}
       </div>
-      {showCanvas && <DrawingCanvas roomId={roomId} questionText={currentQuestion.text} questionImage={currentQuestion.imageUrl || ""} />}
+      {showCanvas && (
+        <div className="mt-4 space-y-4">
+          <DrawingCanvas
+            roomId={roomId}
+            questionText={currentQuestion.text}
+            questionImage={currentQuestion.imageUrl || ""}
+            canDraw={!showClassroomMode || classroomSession.presenterId === currentUser?.id}
+            focusMode={showClassroomMode}
+          />
+        </div>
+      )}
+      <div className="mt-4 flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-2.5 text-xs">
+        <span className="text-slate-300">ORTAK DERS ÇALIŞMA — Sınıf Modu (Beta)</span>
+        <button
+          type="button"
+          onClick={() => setShowClassroomMode((v) => !v)}
+          className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-500"
+        >
+          {showClassroomMode ? 'Sınıf Modunu Gizle' : 'Sınıf Modunu Aç'}
+        </button>
+      </div>
+      {showClassroomMode && (
+        <div className="mt-3">
+          <ClassroomModePanel
+            roomId={roomId}
+            session={{
+              ...classroomSession,
+              sessionId: roomId || classroomSession.sessionId,
+              topic: myTopic || classroomSession.topic,
+              presenterId: classroomSession.presenterId || currentUser?.id,
+            }}
+            onChangeSession={setClassroomSession}
+            currentUser={currentUser}
+            participants={currentUser ? [currentUser] : []}
+          />
+        </div>
+      )}
     </div>
   );
 }
