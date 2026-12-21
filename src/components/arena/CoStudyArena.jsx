@@ -240,7 +240,7 @@ export default function CoStudyArena({
           ownerName: currentUser.name,
           topicName: topicQueue[activeRound] || myTopic,
           count,
-        }),
+        , excludeTexts: (myQuestions || []).map((q) => q.text).filter(Boolean)}),
       });
       setMyQueuedQuestions((prev) => [...prev, ...(data.questions || [])].slice(0, 20));
     } catch (err) {
