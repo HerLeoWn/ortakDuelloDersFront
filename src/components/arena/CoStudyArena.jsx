@@ -714,32 +714,6 @@ export default function CoStudyArena({
           />
         </div>
       )}
-      <div className="mt-4 flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-2.5 text-xs">
-        <span className="text-slate-300">ORTAK DERS ÇALIŞMA — Sınıf Modu (Beta)</span>
-        <button
-          type="button"
-          onClick={() => setShowClassroomMode((v) => !v)}
-          className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-500"
-        >
-          {showClassroomMode ? 'Sınıf Modunu Gizle' : 'Sınıf Modunu Aç'}
-        </button>
-      </div>
-      {showClassroomMode && (
-        <div className="mt-3">
-          <ClassroomModePanel
-            roomId={roomId}
-            session={{
-              ...classroomSession,
-              sessionId: roomId || classroomSession.sessionId,
-              topic: myTopic || classroomSession.topic,
-              presenterId: classroomSession.presenterId || currentUser?.id,
-            }}
-            onChangeSession={setClassroomSession}
-            currentUser={currentUser}
-            participants={currentUser ? [currentUser] : []}
-          />
-        </div>
-      )}
     </div>
   );
 }
